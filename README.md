@@ -4,6 +4,10 @@
 
 A private place to write novels. It runs on your own computer, for one writer, and never sends your words anywhere.
 
+![The writing view in the light theme: chapters on the left, the page in the middle, and the tools on the right](docs/images/workspace-light.png)
+
+![The same writing view in the dark theme](docs/images/workspace-dark.png)
+
 ## What it does
 
 - **A shelf of books.** Every project is a book whose spine gets thicker as you write.
@@ -17,6 +21,10 @@ A private place to write novels. It runs on your own computer, for one writer, a
 - **Goals.** Word targets, daily goals and streaks.
 - **Export** to Word, to a typeset 6 by 9 inch PDF, and to plain text.
 - **Works on a phone,** over a private network.
+
+![A shelf with several books, their spines as thick as their word counts](docs/images/shelf-light.png)
+
+![A page of an exported PDF, with the chapter title, text and page number](docs/images/export-page.png)
 
 ## Set it up
 

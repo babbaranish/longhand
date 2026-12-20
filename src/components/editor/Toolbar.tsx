@@ -79,7 +79,8 @@ export function Toolbar({ editor, items, projectId }: { editor: TiptapEditor | n
   const file = useRef<HTMLInputElement>(null);
   const current = useRef(0);
   const [linking, setLinking] = useState(false);
-  const state = useEditorState({ editor, selector: ({ editor: now }) => readState(now) });
+  // Reads the prop: the hook's own snapshot has no editor until the first change after the editor arrives.
+  const state = useEditorState({ editor, selector: () => readState(editor) });
   const enabled = state?.enabled ?? false;
 
   // One Tab stop for the whole row. Done on the elements, because Menu draws its own button.
