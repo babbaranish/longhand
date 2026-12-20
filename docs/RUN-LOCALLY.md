@@ -1,0 +1,464 @@
+# Run Longhand on your computer
+
+This guide takes you from nothing to writing your first chapter. You do not need to know the project.
+
+There are two ways to run Longhand:
+
+- **Way 1, Docker.** Works on Windows, Mac and Linux. Choose this one if you are not sure.
+- **Way 2, without Docker.** Mac only. It makes encrypted backups by itself every day, but needs more setup.
+
+Type or paste each command into a terminal and press Enter. On Windows, use **PowerShell**. On a Mac, use **Terminal**. Every command works the same in all of them unless the guide says otherwise.
+
+- [What you need](#what-you-need)
+- [Get the code](#get-the-code)
+- [Choose your address first](#choose-your-address-first)
+- [Way 1: Docker](#way-1-docker)
+- [Way 2: without Docker, on a Mac](#way-2-without-docker-on-a-mac)
+- [Create your account](#create-your-account)
+- [Use it on your phone](#use-it-on-your-phone)
+- [Change the port](#change-the-port)
+- [Where your data is](#where-your-data-is)
+- [Remove everything](#remove-everything)
+- [Run the tests](#run-the-tests)
+- [When something goes wrong](#when-something-goes-wrong)
+
+## What you need
+
+For way 1:
+
+- **Docker.** On Windows and Mac, install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and open it once. On Linux, install version 28 or newer of [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin.
+- About 8 GB of free disk space. The first start downloads a good part of that.
+
+For both ways:
+
+- **A browser:** Chrome, Edge or Firefox. Safari does not open `longhand.localhost`. To use Safari, follow [Use it on your phone](#use-it-on-your-phone), which gives you an address that works in every browser.
+- **Something that can hold a passkey.** Windows Hello, Touch ID, a phone, a security key or a password manager that supports passkeys. On Linux you usually need one of the last three.
+- **Git**, if you want easy updates: [git-scm.com](https://git-scm.com/downloads).
+
+## Get the code
+
+With Git:
+
+```
+git clone https://github.com/babbaranish/longhand
+cd longhand
+```
+
+Without Git: open https://github.com/babbaranish/longhand, choose **Code**, then **Download ZIP**. Unpack it, and go to the unpacked folder with `cd`.
+
+Run every other command in this guide in that folder.
+
+## Choose your address first
+
+A passkey only works at the address it was created for. So decide this before you create your account:
+
+- **Only on this computer:** use `http://longhand.localhost:3210`. There is nothing to do. The name always means "this computer", and no internet address is involved.
+- **On your phone too, or in Safari:** first start Longhand, then follow [Use it on your phone](#use-it-on-your-phone), and only then create your account.
+
+Plain `localhost` and `127.0.0.1` do not work, on purpose. Browsers send the cookies for `localhost` to every other program running there, and your sign-in is one of those cookies.
+
+## Way 1: Docker
+
+### Start it for the first time
+
+Make sure Docker is running, then:
+
+```
+docker compose up -d --build
+```
+
+The first time takes several minutes. When the command is done, open http://longhand.localhost:3210 and go on with [Create your account](#create-your-account).
+
+This is the command that shows your setup code:
+
+```
+docker compose exec app grep SETUP_CODE /secrets/app.env
+```
+
+The code is the part after `=`.
+
+### Start and stop
+
+```
+docker compose stop
+docker compose start
+```
+
+If you do not stop Longhand yourself, it starts again whenever Docker starts. Your writing is kept either way.
+
+### Update
+
+Make a [backup](#back-up-with-docker) first. Then get the new code with `git pull`, or download the ZIP again and unpack it over the old folder. Then:
+
+```
+docker compose pull db
+docker compose build --pull --no-cache
+docker compose up -d
+```
+
+This also brings security updates for the database and for the browser that makes your PDFs. The tables are updated by themselves.
+
+### Back up with Docker
+
+**These files are not encrypted.** Anyone who has them can read your books. Keep them on an encrypted disk, or lock them with a tool you trust.
+
+Run these one by one. They work the same in PowerShell, on a Mac and on Linux. Don't use `>` to save the files: PowerShell can damage them.
+
+```
+docker compose exec db pg_dump -U owner --format=custom --exclude-table-data=session --exclude-table-data=verification --file=/tmp/longhand.dump longhand
+docker compose exec app tar -czf /tmp/longhand-images.tar.gz -C /data .
+docker compose cp db:/tmp/longhand.dump longhand.dump
+docker compose cp app:/tmp/longhand-images.tar.gz longhand-images.tar.gz
+docker compose exec db rm /tmp/longhand.dump
+docker compose exec app rm /tmp/longhand-images.tar.gz
+```
+
+You now have two files in the Longhand folder:
+
+- `longhand.dump` holds all your text, notes and settings.
+- `longhand-images.tar.gz` holds your covers and images.
+
+Move both to another disk and put the date in their names. Nothing does this for you, so choose a fixed day for it.
+
+### Restore with Docker
+
+Use this on a new computer, or to go back to an earlier day. Your current writing is not overwritten: it stays in a database called `longhand_before`.
+
+1. On a new computer, start Longhand once with `docker compose up -d --build`. Don't create an account.
+2. Put `longhand.dump` and `longhand-images.tar.gz` in the Longhand folder.
+3. Put the images back, then stop the app:
+
+   ```
+   docker compose cp longhand-images.tar.gz app:/tmp/longhand-images.tar.gz
+   docker compose exec app tar -xzf /tmp/longhand-images.tar.gz -C /data
+   docker compose stop app
+   ```
+
+4. Put the text back:
+
+   ```
+   docker compose cp longhand.dump db:/tmp/longhand.dump
+   docker compose exec db psql -U owner -d postgres -c "ALTER DATABASE longhand RENAME TO longhand_before"
+   docker compose exec db createdb -U owner longhand
+   docker compose exec db pg_restore -U owner -d longhand --no-owner --no-acl --single-transaction /tmp/longhand.dump
+   docker compose exec db rm /tmp/longhand.dump
+   ```
+
+5. If you want exactly the older text, clear the website data for Longhand's address in every browser you use it in. Each browser keeps its own copy and adds anything that is missing. This also removes writing that was never saved to Longhand.
+6. Start it again and sign in:
+
+   ```
+   docker compose up -d
+   ```
+
+7. In Settings, check your passkeys and make new recovery codes. A backup brings back passkeys you removed and codes you used after it was made.
+
+When you are sure that everything is there, remove the old copy:
+
+```
+docker compose exec db dropdb -U owner longhand_before
+```
+
+Sign in at the same address as before. If you cannot use that address any more, sign in with a recovery code and add a new passkey.
+
+## Way 2: without Docker, on a Mac
+
+This needs a Mac with an Apple chip (M1 or later). On an Intel Mac, use way 1. You also need [Homebrew](https://brew.sh) and, for PDF export, Google Chrome. Then:
+
+```bash
+brew install node pnpm postgresql@17
+brew services start postgresql@17
+```
+
+### Set it up
+
+1. Install the parts Longhand is built from:
+
+   ```bash
+   pnpm install
+   ```
+
+2. Create the database, the app's login and the settings file. It shows what it will do and asks first. Running it again is safe.
+
+   ```bash
+   ./scripts/setup-db.sh
+   ```
+
+3. Create the tables:
+
+   ```bash
+   npx tsx scripts/migrate.ts
+   ```
+
+4. Start Longhand, then go on with [Create your account](#create-your-account). Your setup code is `SETUP_CODE` in the file `.env.local`.
+
+   ```bash
+   ./scripts/longhand.sh
+   ```
+
+5. Make your first backup, then write the recovery key on paper:
+
+   ```bash
+   npx tsx scripts/backup.ts
+   npx tsx scripts/backup.ts --show-key
+   ```
+
+### Start and stop
+
+Start it with `./scripts/longhand.sh`. It builds Longhand first if the code has changed, then opens it in your default browser. Press Control-C in that window to stop it.
+
+### Update
+
+Stop Longhand, make a backup, and get the new code with `git pull`. Then:
+
+```bash
+pnpm install
+npx tsx scripts/migrate.ts
+```
+
+`npx tsx scripts/migrate.ts --dry-run` only shows what is waiting.
+
+### Daily backup on a Mac
+
+A backup is one encrypted file with your writing and your images. The newest 30 are kept in `Documents/Longhand Backups`. Each one is opened again and checked before it counts as made.
+
+To back up every day at 13:00:
+
+```bash
+sed -e "s|__NODE__|$(command -v node)|" -e "s|__PROJECT__|$PWD|" -e "s|__HOME__|$HOME|" \
+  scripts/com.longhand.backup.plist.example > ~/Library/LaunchAgents/com.longhand.backup.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.longhand.backup.plist
+```
+
+Try it once now. If macOS asks whether `node` may use your Documents folder, allow it.
+
+```bash
+launchctl kickstart gui/$(id -u)/com.longhand.backup
+cat ~/Library/Logs/longhand-backup.log
+```
+
+- You must be logged in to your Mac for it to run. If the Mac was asleep, it runs when it wakes.
+- You are not told when a backup fails. Look at the dates in the folder now and then.
+- After updating or moving Node, run the commands again, starting with `launchctl bootout gui/$(id -u)/com.longhand.backup`.
+- Copy the backups to another disk too. They are encrypted, so any disk will do.
+- To use another folder, run `npx tsx scripts/backup.ts --to "/Volumes/My disk/Longhand"`. For the daily backup, add `--to` and the folder as two more `<string>` lines after `backup.ts` in the plist file.
+
+**The recovery key matters.** It is stored in this Mac's keychain. If the Mac is lost and you do not have the key on paper, nobody can open the backups.
+
+### Restore on a Mac
+
+A restore never replaces anything. It makes a new database and a new images folder beside the current ones.
+
+1. Restore the backup you want:
+
+   ```bash
+   npx tsx scripts/restore.ts \
+     --file ~/"Documents/Longhand Backups/longhand-2026-12-20T13-00-00Z.lhbackup" \
+     --database longhand_restored \
+     --assets ~/"Library/Application Support/Longhand restored"
+   ```
+
+   On a new Mac, do steps 1 and 2 of [Set it up](#set-it-up) before this, and add `--enter-key` to type the recovery key from paper.
+
+2. Stop Longhand, then switch the names. Your current writing stays in `longhand_old`. Either both names change or neither does.
+
+   ```bash
+   /opt/homebrew/opt/postgresql@17/bin/psql -h /tmp -d postgres -1 -v ON_ERROR_STOP=1 \
+     -c 'ALTER DATABASE longhand RENAME TO longhand_old' \
+     -c 'ALTER DATABASE longhand_restored RENAME TO longhand'
+   ```
+
+3. In `.env.local`, change `DATA_DIR` to the new images folder. On a new Mac, also set `APP_ORIGIN` to the address you used before: your passkey only works there. If you cannot use that address any more, sign in with a recovery code and add a new passkey.
+
+4. If you want exactly the older text, clear the website data for Longhand's address in every browser you use it in. Each browser keeps its own copy and adds anything that is missing. This also removes writing that was never saved to Longhand.
+
+5. Run `npx tsx scripts/migrate.ts`, then start Longhand and sign in again. A restore signs out every device.
+
+6. In Settings, check your passkeys and make new recovery codes. The backup brings back passkeys you removed and codes you used after it was made.
+
+7. On a new Mac, run `npx tsx scripts/backup.ts` once yourself, then `npx tsx scripts/backup.ts --show-key`, and write the new key down. Only then turn on the daily backup. Keep the old key too: the older backups still need it.
+
+Keep the old database and folder until you are sure.
+
+### Make Postgres ask for a password
+
+Postgres from Homebrew lets any program on your Mac read every database without a password. `setup-db.sh` warns you when this is so, but never changes it, because all projects on the Mac share one server. Find the settings file with:
+
+```bash
+/opt/homebrew/opt/postgresql@17/bin/psql -h /tmp -d postgres -c 'SHOW hba_file'
+```
+
+**Small change, affects only Longhand's login.** Add these lines above all other rules in that file. The login then always needs its password, and cannot reach other projects' databases.
+
+```
+local  longhand  longhand_app                scram-sha-256
+host   longhand  longhand_app  127.0.0.1/32  scram-sha-256
+local  all       longhand_app                reject
+host   all       longhand_app  0.0.0.0/0     reject
+host   all       longhand_app  ::/0          reject
+```
+
+**Full change, affects every project.** Until you do this, a program can still connect as you without a password.
+
+1. Make a copy of the file.
+2. Give your own login a password. Run `/opt/homebrew/opt/postgresql@17/bin/psql -h /tmp -d postgres`, type `\password`, and leave with `\q`. If other projects use other logins, do the same for each with `\password name`.
+3. Save your password where the scripts look for it. Create the file `~/.pgpass` with the line below, using your Mac user name, then run `chmod 600 ~/.pgpass`.
+
+   ```
+   *:5432:*:YOUR_MAC_USER:YOUR_PASSWORD
+   ```
+
+4. In the settings file, change `trust` to `scram-sha-256` on every line that has it.
+5. Other projects that connect without a password stop working until you add one to their settings.
+
+After either change, load it and check that Longhand still works:
+
+```bash
+/opt/homebrew/opt/postgresql@17/bin/psql -h /tmp -d postgres -c 'SELECT pg_reload_conf()'
+```
+
+If you can no longer connect, put the copy back and run `brew services restart postgresql@17`.
+
+A program running under your Mac account could still read `~/.pgpass` or `.env.local`. This change stops programs that only try the open door, and other users of the Mac.
+
+## Create your account
+
+Longhand has one account: yours. You do this once.
+
+1. Open Longhand at the address you chose. It shows **Set up Longhand**.
+2. Type your name and the setup code. You get the code as described for [Docker](#start-it-for-the-first-time) or [the Mac](#set-it-up).
+3. Choose **Create my passkey** and follow your browser. The passkey replaces a password: you sign in with your fingerprint, face or device PIN.
+4. Save the recovery codes on paper or in a password manager. Each one signs you in once, if you ever lose your passkey.
+
+After this, the setup code opens nothing any more.
+
+It is wise to add a second passkey in Settings, for example on your phone or a security key.
+
+## Use it on your phone
+
+[Tailscale](https://tailscale.com) makes a private network between your own devices. Longhand stays off the internet.
+
+Do this before you create your account. A passkey made at `longhand.localhost` does not work at the new address, or the other way round. If you already have an account, sign in at the new address with a recovery code and add a passkey there.
+
+1. Install Tailscale on the computer and on the phone, and sign in to the same Tailscale account on both.
+2. On the Tailscale admin page, under DNS, turn on MagicDNS and HTTPS certificates. The name of your computer then appears in a public list of certificates, so rename it in Tailscale first if its name is personal.
+3. Start Longhand, then run this on the computer. On Linux, put `sudo` in front.
+
+   ```
+   tailscale serve --bg 3210
+   ```
+
+   It prints an address like `https://my-computer.example.ts.net`.
+
+4. Tell Longhand about the address. It must start with `https://` and have no slash at the end.
+
+   - **Docker:** make a text file called `.env` in the Longhand folder with this line, then run `docker compose up -d`.
+
+     ```
+     LONGHAND_ORIGIN=https://my-computer.example.ts.net
+     ```
+
+   - **Mac without Docker:** change the `APP_ORIGIN` line in `.env.local`, then start Longhand again.
+
+5. Open that address on the phone and on the computer. From now on use only this address, on the computer too.
+
+Set a passcode on the phone. The browser keeps a copy of your text there until you sign out.
+
+**Never use `tailscale funnel`.** It puts Longhand on the public internet.
+
+To stop sharing, run `tailscale serve --https=443 off`.
+
+## Change the port
+
+Do this if another program already uses 3210. The port is part of the address, so do it before creating your account if you can. An existing passkey keeps working, because it belongs to the name and not to the port.
+
+- **Docker:** make a text file called `.env` in the Longhand folder with this line, run `docker compose up -d`, and open http://longhand.localhost:3300.
+
+  ```
+  LONGHAND_PORT=3300
+  ```
+
+- **Mac without Docker:** change 3210 in `scripts/longhand.sh` (it appears in several places) and in the `APP_ORIGIN` line of `.env.local`.
+
+On Windows, make the `.env` file with Notepad: `notepad .env`. Check that it was not saved as `.env.txt`.
+
+## Where your data is
+
+| | Docker | Mac without Docker |
+|---|---|---|
+| Text, notes, settings | volume `longhand_database` | Postgres database `longhand` |
+| Covers and images | volume `longhand_images` | `~/Library/Application Support/Longhand` |
+| Secrets | volume `longhand_secrets` | `.env.local` in the Longhand folder |
+| Backups | where you put them | `~/Documents/Longhand Backups` |
+
+Each browser you write in also keeps a copy of your text, so that you can go on without a connection. It stays there until you sign out.
+
+None of this is encrypted by Longhand, except the Mac backups. Turn on disk encryption: BitLocker or Device Encryption on Windows, FileVault on a Mac, LUKS on Linux.
+
+## Remove everything
+
+First export your books or make a backup. There is no way back.
+
+Sign out in every browser, which removes the copies there. Then:
+
+**Docker.** The word `--volumes` is what deletes your writing. Without it, everything is kept.
+
+```
+docker compose down --volumes --rmi all
+```
+
+**Mac without Docker.** The first two lines turn off the daily backup, if you use it.
+
+```bash
+launchctl bootout gui/$(id -u)/com.longhand.backup
+rm ~/Library/LaunchAgents/com.longhand.backup.plist
+/opt/homebrew/opt/postgresql@17/bin/dropdb -h /tmp longhand
+/opt/homebrew/opt/postgresql@17/bin/dropuser -h /tmp longhand_app
+rm -r ~/"Library/Application Support/Longhand"
+security delete-generic-password -a longhand -s longhand-backup-key
+```
+
+The last line deletes the backup key. After that, only the key on paper opens your backups.
+
+Then delete the Longhand folder. If you used Tailscale, run `tailscale serve --https=443 off`.
+
+## Run the tests
+
+This is only for people who change the code. You need Node 24 and Docker. The database tests use a throwaway Postgres in Docker, kept in memory and apart from your writing.
+
+```
+npm install --global pnpm@10
+pnpm install
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm db:test:up
+pnpm test:db
+pnpm db:test:down
+```
+
+`pnpm test:db` is written for a Mac or Linux shell. On Windows, run it in WSL. The tests that make a PDF with Google Chrome run only on a Mac and are skipped elsewhere.
+
+## When something goes wrong
+
+With Docker, `docker compose ps -a` shows what is running, and `docker compose logs app` shows the last messages. It is normal that `setup` says `Exited (0)`: it only runs at the start.
+
+| What you see | What to do |
+|---|---|
+| `Cannot connect to the Docker daemon` or `error during connect` | Docker is not running. Open Docker Desktop and wait until it says it is running. On Linux: `sudo systemctl start docker`. |
+| `permission denied while trying to connect to the Docker daemon socket` (Linux) | Put `sudo` in front of the command, or add yourself to the `docker` group as Docker's guide explains. |
+| `Bind for 127.0.0.1:3210 failed: port is already allocated` or `address already in use` | Another program uses the port. Stop it, or [change the port](#change-the-port). |
+| `Something is already running on port 3210` (Mac without Docker) | Longhand is already running in another window, or with Docker. Stop that one first. |
+| `Open Longhand at its own address.` | You opened `localhost`, `127.0.0.1` or an old address. Use the address you chose. The logs also show `http://localhost:3210`: ignore that. |
+| The browser cannot find `longhand.localhost` | You are probably using Safari. Use Chrome, Edge or Firefox, or the [Tailscale address](#use-it-on-your-phone). |
+| The page does not load right after starting | Wait ten seconds and try again. Then look at `docker compose ps -a`. |
+| `service "setup" didn't complete successfully` | Run `docker compose logs setup`. If the disk is full, make room and run `docker compose up -d` again. |
+| `That setup code is not right. Check it and try again.` | Copy only the part after `=`, without spaces. |
+| `Setup took too long. Enter the setup code again.` | Type the code again and finish the passkey step within a few minutes. |
+| `Longhand is already set up. Sign in with your passkey.` | The account exists. If you lost the passkey, choose **Use a recovery code instead** on the sign-in page. |
+| The browser offers no passkey when you sign in | You are at another address or in another browser than the one you created it in. Use that one, or a recovery code. |
+| `PDF export could not start Chromium safely on this computer.` | Your system does not let Chromium build its safety sandbox. Some Linux systems block this. Export to Word and make the PDF there. Longhand never turns the sandbox off. |
+| `PDF export needs Google Chrome installed on this computer.` | Install Google Chrome, then try again. |
+| `Postgres is not answering.` (Mac without Docker) | Run `brew services start postgresql@17`. |
+| `Missing or invalid settings in .env.local` | With Docker, check the address in your `.env` file. On a Mac, compare `.env.local` with `.env.example`. |
+| `ERR_PNPM_OUTDATED_LOCKFILE` | The code is only partly updated. Get all of it again, then repeat the command. |

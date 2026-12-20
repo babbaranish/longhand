@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+    services:
+      # Exists only during this run. The port, names and password are the ones that "pnpm test:db" expects.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: owner
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: longhand_test
+        ports: ["127.0.0.1:55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U owner -d longhand_test"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Type check
+        run: |
+          pnpm exec next typegen
+          pnpm typecheck
+      - name: Offline tests
+        run: |
+          echo "::notice::The tests that make a PDF with Google Chrome run only on a Mac and are skipped here."
+          pnpm test
+      - name: Database tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 55432
+          PGUSER: owner
+          PGPASSWORD: test
+          PGDATABASE: longhand_test
+        run: |
+          for file in tests/db/role.sql drizzle/*.sql scripts/lib/grants.sql; do
+            psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --file "$file"
+          done
+          pnpm test:db
+      - name: Production build
+        run: pnpm build

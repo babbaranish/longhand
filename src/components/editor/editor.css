@@ -1,0 +1,196 @@
+/* The page. Preferences arrive as --editor-* on this element. */
+.manuscript-page {
+  position: relative;
+  box-sizing: border-box;
+  max-inline-size: calc(var(--editor-width) + 2 * var(--page-margin));
+  margin-inline: auto;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--editor-font);
+  font-size: var(--editor-size);
+  line-height: var(--editor-line);
+  --page-margin: clamp(1.25rem, 6vw, 5rem);
+}
+
+/* ProseMirror needs these to keep every space the writer types. */
+.manuscript {
+  position: relative;
+  outline: none;
+  padding: var(--page-margin) var(--page-margin) 50vh;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  hanging-punctuation: first;
+}
+
+.manuscript [contenteditable="false"] { white-space: normal; }
+
+/* Set like a novel: no space between paragraphs, and an indent for every one that follows another. */
+.manuscript p { margin: 0; }
+.manuscript p + p { text-indent: 1.5em; }
+.manuscript p:is([style*="center"], [style*="right"]) { text-indent: 0; }
+.manuscript li p + p, .manuscript li > :is(ul, ol) + p { text-indent: 0; margin-top: 0.4em; }
+
+.manuscript :is(h1, h2, h3) {
+  margin: 1.6em 0 0.6em;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.manuscript > :is(h1, h2, h3):first-child { margin-top: 0; }
+.manuscript h1 { font-size: 1.6em; }
+.manuscript h2 { font-size: 1.3em; }
+.manuscript h3 { font-size: 1.05em; font-style: italic; }
+
+.manuscript blockquote { margin: 1.2em 2em; font-size: 0.95em; }
+.manuscript :is(ul, ol) { margin: 1em 0; padding-inline-start: 1.8em; }
+.manuscript ul { list-style: disc; }
+.manuscript ol { list-style: decimal; font-variant-numeric: tabular-nums; }
+.manuscript li :is(ul, ol) { margin: 0.2em 0; }
+.manuscript a { color: var(--green); text-decoration: underline; text-decoration-thickness: 1px; }
+
+.manuscript .scene-break {
+  margin: 1.6em auto;
+  border: 0;
+  inline-size: 6em;
+  block-size: 1.2em;
+  line-height: 1.2em;
+  color: var(--ink-soft);
+  text-align: center;
+  border-radius: 3px;
+}
+.manuscript .scene-break::before { content: "*\2003*\2003*" / ""; }
+
+.manuscript img {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 80vh;
+  margin: 1.4em auto;
+  border-radius: 2px;
+}
+.manuscript > .ProseMirror-selectednode { outline: 2px solid var(--green); outline-offset: 4px; }
+.manuscript img.ProseMirror-selectednode { anchor-name: --selected-image; }
+
+.manuscript .image-uploading {
+  margin: 1.4em 0;
+  padding: 2.5em 1em;
+  border: 1px dashed var(--line-strong);
+  border-radius: 3px;
+  color: var(--ink-soft);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 0.875rem;
+  text-align: center;
+  text-indent: 0;
+}
+
+.manuscript .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  block-size: 0;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+/* What was selected stays visible while the writer types a link address. */
+.manuscript .selection { background: var(--green-wash); }
+.manuscript .search-active {
+  outline: 2px solid var(--line-strong);
+  scroll-margin-block: 6rem 30vh;
+}
+
+.drop-cursor { background: var(--green); border-radius: 1px; }
+
+.ProseMirror-hideselection *::selection { background: transparent; }
+.ProseMirror-hideselection * { caret-color: transparent; }
+img.ProseMirror-separator { display: inline !important; border: 0 !important; margin: 0 !important; inline-size: 0 !important; block-size: 0 !important; }
+
+/* The caret between two blocks that hold no text, such as two scene breaks. */
+.ProseMirror-gapcursor { display: none; position: absolute; margin: 0; pointer-events: none; }
+.ProseMirror-focused .ProseMirror-gapcursor { display: block; }
+.ProseMirror-gapcursor::after {
+  content: "";
+  position: absolute;
+  inset-block-start: -2px;
+  inline-size: 1.5rem;
+  border-block-start: 2px solid var(--green);
+  animation: gapcursor 1.1s steps(2, start) infinite;
+}
+@keyframes gapcursor { to { visibility: hidden; } }
+
+.comment-button {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc((var(--line-top) + var(--line-bottom)) / 2);
+  inset-inline-end: 0.25rem;
+  translate: 0 -50%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  font-family: "Instrument Sans Variable", system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  box-shadow: 0 2px 8px -2px var(--shadow);
+}
+
+/* Toolbar */
+.editor-toolbar { position: relative; }
+.editor-toolbar-row { display: flex; align-items: center; }
+
+.editor-popover {
+  z-index: 30;
+  inline-size: min(22rem, calc(100vw - 1rem));
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ink);
+  font-family: "Instrument Sans Variable", system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  box-shadow: 0 12px 32px -8px var(--shadow);
+}
+.image-description {
+  position: absolute;
+  position-anchor: --selected-image;
+  inset-block-start: calc(anchor(bottom) + 0.75rem);
+  justify-self: anchor-center;
+}
+.link-form {
+  position: fixed;
+  position-anchor: --toolbar-link;
+  inset-block-start: calc(anchor(bottom) + 0.5rem);
+  inset-inline-start: anchor(left);
+  position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+}
+
+@media (width >= 48rem) {
+  .editor-toolbar-row { flex-wrap: wrap; justify-content: center; }
+}
+
+@media (width < 48rem) {
+  /* Clear of the handles a phone puts under a selection. */
+  .comment-button { inset-block-start: calc(var(--line-bottom) + 1.75rem); translate: none; }
+  .editor-toolbar {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: var(--keyboard, 0px);
+    z-index: 30;
+    border-block-start: 1px solid var(--line);
+    background: var(--rail);
+    padding-block-end: max(0px, env(safe-area-inset-bottom) - var(--keyboard, 0px));
+  }
+  .editor-toolbar-row {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding: 0.25rem 0.5rem;
+  }
+  .editor-toolbar-row > * { flex-shrink: 0; }
+  /* Tooltips need hover, and would make the row scroll up and down. */
+  .editor-toolbar-row button + [aria-hidden] { display: none; }
+  .link-form {
+    inset: auto 0.5rem calc(anchor(top) + 0.5rem);
+    inline-size: auto;
+  }
+}

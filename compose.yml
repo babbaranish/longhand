@@ -1,0 +1,67 @@
+# Runs Longhand and its database. Start: docker compose up -d --build   The guide is docs/RUN-LOCALLY.md.
+name: longhand
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    # The owner's password is random and kept nowhere. Only the setup step acts as the owner, over the socket
+    # it shares with this service. The app logs in over the network, with its own limited login.
+    entrypoint:
+      - sh
+      - -c
+      - export POSTGRES_PASSWORD="$$(head -c 32 /dev/urandom | base64)"; exec docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_USER: owner
+      POSTGRES_DB: longhand
+    volumes:
+      - database:/var/lib/postgresql/data
+      - socket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "owner", "-d", "longhand"]
+      interval: 2s
+      retries: 60
+
+  # Makes the secrets on the first start and updates the tables on every start, then stops.
+  setup:
+    build: .
+    image: longhand
+    command: ["node", "docker/setup.mts"]
+    depends_on:
+      db: { condition: service_healthy }
+    volumes:
+      - secrets:/secrets
+      - socket:/var/run/postgresql
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  app:
+    image: longhand
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db: { condition: service_healthy }
+      setup: { condition: service_completed_successfully }
+    environment:
+      APP_ORIGIN: ${LONGHAND_ORIGIN:-http://longhand.localhost:${LONGHAND_PORT:-3210}}
+      DATA_DIR: /data
+    # This computer only. For other devices use Tailscale, as the guide explains.
+    ports: ["127.0.0.1:${LONGHAND_PORT:-3210}:3210"]
+    volumes:
+      - images:/data
+      - secrets:/secrets:ro
+    cap_drop: [ALL]
+    # Chromium, which makes the PDFs, needs a few more system calls than Docker allows to build its own sandbox.
+    security_opt: ["no-new-privileges:true", "seccomp:./docker/seccomp.json"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3210').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 5s
+      retries: 12
+
+# docker compose down keeps these. docker compose down --volumes deletes them, and your writing with them.
+volumes:
+  database:
+  images:
+  secrets:
+  socket:

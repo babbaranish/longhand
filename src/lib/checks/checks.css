@@ -1,0 +1,24 @@
+.check {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-thickness: 1px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.25em;
+}
+
+.check-spelling { text-decoration-color: var(--check-spelling); }
+.check-grammar { text-decoration-color: var(--check-grammar); }
+.check-repetition,
+.check-long_sentence { text-decoration-color: var(--check-style); }
+
+.check-active {
+  background: var(--green-wash);
+  /* An outline still shows where the system replaces background colours. */
+  outline: 2px solid var(--line-strong);
+  /* Clear of the toolbar above and a phone's keyboard below, as for search matches in editor.css. */
+  scroll-margin-block: 6rem 30vh;
+}
+
+@media print {
+  .check { text-decoration-line: none; }
+}

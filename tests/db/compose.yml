@@ -1,0 +1,23 @@
+# Throwaway database for tests. It lives in memory and is gone when the container stops.
+# Start: pnpm db:test:up   Stop: pnpm db:test:down
+name: longhand-test
+services:
+  db:
+    image: postgres:17-alpine
+    ports: ["127.0.0.1:${LONGHAND_TEST_PORT:-55432}:5432"]
+    environment:
+      POSTGRES_USER: owner
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: longhand_test
+    tmpfs: ["/var/lib/postgresql/data"]
+    # Runs once, in name order: the same migrations and access rules as the real database.
+    # Add every new migration here, or the tests run on an old schema.
+    volumes:
+      - ./role.sql:/docker-entrypoint-initdb.d/00_role.sql:ro
+      - ../../drizzle/0000_initial.sql:/docker-entrypoint-initdb.d/10_initial.sql:ro
+      - ../../drizzle/0001_comments_and_checks.sql:/docker-entrypoint-initdb.d/11_comments_and_checks.sql:ro
+      - ../../scripts/lib/grants.sql:/docker-entrypoint-initdb.d/90_grants.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "owner", "-d", "longhand_test"]
+      interval: 1s
+      retries: 60

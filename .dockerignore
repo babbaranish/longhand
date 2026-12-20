@@ -1,0 +1,15 @@
+# Nothing goes into the image unless it is listed here, so a new private file cannot slip in.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!next.config.ts
+!tsconfig.json
+!src
+!public
+!drizzle
+!docker
+!scripts/lib/grants.sql
+**/.env*
+**/.DS_Store

@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { insideOf, moveNode, neighbourOf, newChapterParent, placeNode, putBack, removeNode, startNode } from "@/components/workspace/tree-updates";
+import { flatten } from "@/lib/tree";
+import type { TreeNode } from "@/lib/types";
+import { BOOK, node } from "./book";
+
+const order = (tree: TreeNode[]) => flatten(tree).map((n) => n.id).join(" ");
+
+describe("changing the tree", () => {
+  it("puts a new row where the server placed it and shifts the rows after it", () => {
+    expect(order(placeNode(BOOK, node("new", "chapter", 1, "quay"), 1))).toBe("epigraph quay one new two a b light three about");
+  });
+
+  it("moves a chapter with its scenes into another part", () => {
+    const tree = moveNode(BOOK, "two", { parentId: "light", section: "body", index: 0 });
+    expect(order(tree)).toBe("epigraph quay one light two a b three about");
+  });
+
+  it("counts the index without the moved row", () => {
+    expect(order(moveNode(BOOK, "one", { parentId: "quay", section: "body", index: 1 }))).toBe("epigraph quay two a b one light three about");
+  });
+
+  it("leaves the tree alone when the row or its new parent is gone", () => {
+    expect(moveNode(BOOK, "gone", { parentId: null, section: "body", index: 0 })).toBe(BOOK);
+    expect(moveNode(BOOK, "one", { parentId: "gone", section: "body", index: 0 })).toBe(BOOK);
+  });
+
+  it("removes a row with everything inside, and puts it back where it was", () => {
+    const without = removeNode(BOOK, "quay");
+    expect(order(without)).toBe("epigraph light three about");
+    const removed = BOOK.filter((n) => insideOf(BOOK, "quay").has(n.id));
+    expect(order(putBack(without, removed))).toBe(order(BOOK));
+    expect(putBack(BOOK, removed)).toHaveLength(BOOK.length);
+  });
+});
+
+describe("choosing what to open", () => {
+  it("opens the next text after a deleted one, skipping parts", () => {
+    expect(neighbourOf(BOOK, "one")?.id).toBe("two");
+    expect(neighbourOf(BOOK, "two")?.id).toBe("three");
+    expect(neighbourOf(BOOK, "quay")?.id).toBe("three");
+  });
+
+  it("goes back at the end of the body instead of on to the back pages", () => {
+    expect(neighbourOf(BOOK, "three")?.id).toBe("b");
+  });
+
+  it("opens a chapter when the last page of a section goes, and nothing when nothing is left", () => {
+    expect(neighbourOf(BOOK, "epigraph")?.id).toBe("one");
+    expect(neighbourOf([node("only", "chapter", 0)], "only")).toBeNull();
+  });
+
+  it("starts with the chapter asked for, then the last one opened, then the first chapter", () => {
+    expect(startNode(BOOK, "three", "two")).toBe("three");
+    expect(startNode(BOOK, "gone", "two")).toBe("two");
+    expect(startNode(BOOK, null, "gone")).toBe("one");
+    expect(startNode([node("part", "part", 0)], null, null)).toBe("part");
+    expect(startNode([], null, null)).toBeNull();
+  });
+
+  it("adds a new chapter to the part being written in, or else to the last part", () => {
+    expect(newChapterParent(BOOK, "a")).toBe("quay");
+    expect(newChapterParent(BOOK, "light")).toBe("light");
+    expect(newChapterParent(BOOK, "epigraph")).toBe("light");
+    expect(newChapterParent([node("loose", "chapter", 0)], "loose")).toBeNull();
+  });
+});

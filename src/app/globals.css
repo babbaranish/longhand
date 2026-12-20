@@ -1,0 +1,123 @@
+@import "tailwindcss";
+@import "@fontsource-variable/literata/opsz.css";
+@import "@fontsource-variable/literata/opsz-italic.css";
+@import "@fontsource-variable/instrument-sans/index.css";
+
+/*
+ * Every colour is declared once as light-dark(light, dark) and follows color-scheme.
+ * Components use the Tailwind names below (bg-desk, text-ink). No hex values outside this file.
+ */
+:root {
+  color-scheme: light dark;
+
+  --desk: light-dark(#dce3e4, #121922);
+  --rail: light-dark(#e6ebec, #18212c);
+  --page: light-dark(#fafcfc, #1f2935);
+  --raised: light-dark(#ffffff, #273341);
+  --ink: light-dark(#17212f, #d8dedd);
+  --ink-soft: light-dark(#4a5766, #a3b0bb);
+  --line: light-dark(#c3cdd0, #344251);
+  --line-strong: light-dark(#727f89, #74879a);
+  --green: light-dark(#2b654d, #86bfa0);
+  --green-ink: light-dark(#ffffff, #10201a);
+  --green-wash: light-dark(#d3e4db, #263f38);
+  --danger: light-dark(#a02c28, #ee958c);
+  --danger-ink: light-dark(#ffffff, #2a0f0d);
+  --danger-wash: light-dark(#f3dbd9, #452a2d);
+  --mark: light-dark(#f3dc94, #5d5022);
+  --mark-active: light-dark(#e9b949, #735c16);
+  --comment: light-dark(#e8ddf4, #463a5e);
+  --comment-line: light-dark(#7d52a8, #b79ae0);
+  --insert: light-dark(#cfe6d8, #264a3b);
+  --remove: light-dark(#f2d3d0, #54302f);
+  --check-spelling: light-dark(#a02c28, #ee958c);
+  --check-grammar: light-dark(#2f5f9e, #8fb4e6);
+  --check-style: light-dark(#7a5a10, #d9b65c);
+  --shadow: light-dark(rgb(23 33 47 / 0.16), rgb(0 0 0 / 0.45));
+
+  /* Bookcloth */
+  --cloth-bottle: light-dark(#2b5a48, #3f7a64);
+  --cloth-bottle-ink: light-dark(#eef5f1, #f4faf7);
+  --cloth-oxblood: light-dark(#7a2f35, #96474d);
+  --cloth-oxblood-ink: light-dark(#f9eeee, #fdf5f5);
+  --cloth-navy: light-dark(#2c4468, #48658f);
+  --cloth-navy-ink: light-dark(#edf2f9, #f5f8fd);
+  --cloth-ochre: light-dark(#d0a23f, #c2973c);
+  --cloth-ochre-ink: light-dark(#241a04, #1d1503);
+  --cloth-plum: light-dark(#5c3a62, #7c5783);
+  --cloth-plum-ink: light-dark(#f6eff7, #fbf6fc);
+  --cloth-slate: light-dark(#4c5b66, #5d6f7c);
+  --cloth-slate-ink: light-dark(#f0f4f6, #f7fafb);
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-desk: var(--desk);
+  --color-rail: var(--rail);
+  --color-page: var(--page);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-green: var(--green);
+  --color-green-ink: var(--green-ink);
+  --color-green-wash: var(--green-wash);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-wash: var(--danger-wash);
+  --color-mark: var(--mark);
+  --color-mark-active: var(--mark-active);
+  --color-insert: var(--insert);
+  --color-remove: var(--remove);
+
+  --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
+  --font-serif: "Literata Variable", Georgia, serif;
+
+  --radius-*: initial;
+  --radius-sm: 3px;
+  --radius-md: 6px;
+
+  --shadow-*: initial;
+  --shadow-lift: 0 2px 6px -1px var(--shadow);
+  --shadow-float: 0 12px 32px -8px var(--shadow);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html { scrollbar-color: var(--line-strong) transparent; }
+  body {
+    background: var(--desk);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    accent-color: var(--green);
+    caret-color: var(--green);
+  }
+  ::selection { background: var(--green-wash); color: var(--ink); }
+  ::placeholder { color: var(--ink-soft); opacity: 1; }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
+  a { text-underline-offset: 0.2em; }
+  h1, h2, h3 { text-wrap: balance; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Recovery codes: print only the codes, in ink on paper, whatever the theme. */
+@media print {
+  body:has([data-print]) { visibility: hidden; background: none; }
+  [data-print] { visibility: visible; position: fixed; inset: 0; color: black; background: white; }
+}

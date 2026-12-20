@@ -1,0 +1,276 @@
+/*
+ * One markup, two arrangements. Below md the books lie flat in a pile; from md they stand on shelves.
+ * Logical properties let the bands and lettering turn with the spine.
+ *
+ * Sizes from src/lib/spine.ts (--thick, --tall, --gap, --size) are plain numbers for a novel 304 high.
+ * --u turns them into lengths, so spine, lettering and bands always grow together.
+ * --row and --count describe all books at once.
+ */
+.gutter {
+  width: 100%;
+  max-width: 100rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+.case {
+  --u: 1px;
+  --board: 14px;
+  overflow-x: clip;
+}
+
+.books {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-bottom: var(--board) solid var(--line);
+}
+
+.book {
+  display: flex;
+  flex-direction: column;
+}
+
+.spine {
+  position: relative;
+  display: flex;
+  align-items: center;
+  inline-size: calc(100% * var(--tall) / 304);
+  block-size: calc(var(--thick) * 1px + 10px);
+  margin-block-end: 2px;
+  padding-inline: calc(34 * var(--u)) calc(28 * var(--u));
+  border-radius: 2px;
+  background: var(--cloth);
+  color: var(--cloth-ink);
+  text-align: start;
+}
+
+.title {
+  min-inline-size: 0;
+  overflow: hidden;
+  font-family: var(--font-serif);
+  font-size: calc(var(--size) * var(--u));
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.title[data-wrap] {
+  max-block-size: calc(var(--lines) * 1.2em);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* Blind stamping: pressed into the cloth without ink. A fixed share of the cloth's own lightness,
+   so the bands are equally visible on every colour and in both themes. */
+.cloth {
+  --stamp: oklch(from var(--cloth) calc(l * 0.78) c h);
+}
+.joint {
+  position: absolute;
+  inset: 0;
+  inset-block: calc(4 * var(--u));
+  border-block: 1px solid var(--stamp);
+  pointer-events: none;
+}
+.head,
+.foot {
+  position: absolute;
+  inset-block: 0;
+  inline-size: calc(9 * var(--u));
+  border-inline: calc(2 * var(--u)) solid var(--stamp);
+  pointer-events: none;
+}
+.head { inset-inline-start: calc(14 * var(--u)); }
+.foot { inset-inline-end: calc(12 * var(--u)); }
+/*
+ * Each kind of writing has its own binding, so the shelf can be read without opening anything:
+ * novel two double bands, novella a double and a single, short story one double at the foot,
+ * poetry a solid band and a single, screenplay two heavy bands, essay one single at the head.
+ */
+.spine[data-type="novella"] .foot,
+.spine[data-type="poetry"] .foot,
+.spine[data-type="essay"] .head { inline-size: calc(2 * var(--u)); border-inline-end: 0; }
+.spine[data-type="short_story"] .head,
+.spine[data-type="essay"] .foot { display: none; }
+.spine[data-type="poetry"] .head { background: var(--stamp); }
+.spine[data-type="screenplay"] :is(.head, .foot) { inline-size: calc(11 * var(--u)); border-inline-width: calc(4 * var(--u)); }
+
+.gap { display: none; }
+
+.panel {
+  display: flex;
+  gap: 16px;
+  padding-block: 16px 24px;
+}
+.cover {
+  position: relative;
+  flex: none;
+  width: 92px;
+  height: 138px;
+  overflow: hidden;
+  border-radius: 1px 2px 2px 1px;
+  background: var(--cloth);
+}
+.frame {
+  position: absolute;
+  inset: 7%;
+  border: 2px solid var(--stamp);
+}
+
+/* The place kept for a first book: a finished novel, turned to face the writer, in outline. */
+.first {
+  --height: clamp(285px, 45dvh, 480px);
+  display: flex;
+  width: calc(var(--height) * 0.86);
+  max-width: 100%;
+  height: var(--height);
+  margin-inline: auto;
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in oklab, var(--page) 55%, transparent);
+  color: var(--ink);
+  transition: background-color 250ms var(--ease-out), transform 250ms var(--ease-out);
+}
+.first:hover { background: var(--green-wash); }
+.firstSpine {
+  flex: none;
+  width: calc(var(--height) * 0.2);
+  border-right: 1px solid var(--line-strong);
+}
+.firstCover {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--height) * 0.05);
+  min-width: 0;
+  margin: calc(var(--height) * 0.05);
+  padding: calc(var(--height) * 0.04);
+  border: 1px solid color-mix(in oklab, var(--line-strong) 55%, transparent);
+  text-align: center;
+}
+.firstTitle {
+  font-family: var(--font-serif);
+  font-size: calc(var(--height) * 0.088);
+  font-weight: 500;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+/* Loading: the shape of a shelf, with nothing on the spines. */
+.ghost { background: color-mix(in oklab, var(--line) 60%, transparent); }
+
+@media (width >= 48rem) {
+  .gutter { padding-inline: 2.5rem; }
+
+  .case {
+    /* What the gutter leaves, less a possible scrollbar. */
+    --shelf: min(100vw - 5rem - 1rem, 95rem);
+    /* A novel takes half the window while every book fits on one shelf with one of them open, so opening
+       a book leaves the others in place. With more books it shrinks, but only until the next shelf shows
+       below, and opening one can move books to the next shelf. 336px and 177 are the narrowest .panel. */
+    --widest: calc(0.44 * var(--shelf));
+    --one-shelf: calc((var(--shelf) - var(--count) * 3px - 336px) * 304 / (var(--row) + 177));
+    --novel: clamp(
+      min(clamp(285px, 40dvh, 400px), var(--widest)),
+      var(--one-shelf),
+      min(clamp(285px, 50dvh, 480px), var(--widest))
+    );
+    --u: calc(var(--novel) / 304);
+    --lift: calc(12 * var(--u));
+    --pitch: calc(var(--novel) + 72px + var(--board));
+    /* Boards run off both sides of the screen, and empty ones wait below. */
+    background: repeating-linear-gradient(
+      transparent 0 calc(var(--pitch) - var(--board)),
+      var(--line-strong) 0 calc(var(--pitch) - var(--board) + 1px),
+      var(--line) 0 calc(var(--pitch) - 1px),
+      var(--line-strong) 0 var(--pitch)
+    );
+  }
+  .books {
+    flex-flow: row wrap;
+    align-content: flex-start;
+    border-bottom: 0;
+  }
+  .book {
+    position: relative;
+    flex-direction: row;
+    align-items: flex-end;
+    height: var(--pitch);
+    padding-bottom: var(--board);
+    margin-right: 3px;
+  }
+  /* Wraps at its narrowest, then takes what the shelf has left. */
+  .book[data-open] {
+    --spine: calc(var(--thick) * var(--u));
+    flex: 1 1 min(var(--spine) + var(--tall) * 0.58 * var(--u) + 332px, 100% - 3px);
+    min-width: 0;
+    max-width: calc(var(--spine) + var(--tall) * 0.66 * var(--u) + 420px);
+  }
+  /* Each book is its own layer, so a focus ring needs lifting above the next one. */
+  .book[data-open],
+  .book:has(:focus-visible) { z-index: 1; }
+
+  .spine {
+    flex: none;
+    writing-mode: vertical-rl;
+    inline-size: calc(var(--tall) * var(--u));
+    block-size: calc(var(--thick) * var(--u));
+    margin: 0;
+    border-radius: 3px 3px 0 0;
+    transition: transform 380ms var(--ease-out), box-shadow 380ms var(--ease-out);
+  }
+  button.spine:hover { transform: translateY(-5px); }
+  .book[data-open] .spine {
+    transform: translateY(calc(-1 * var(--lift)));
+    border-radius: 3px 0 0 0;
+  }
+
+  .gap {
+    display: block;
+    width: calc(var(--gap) * var(--u));
+    height: calc(var(--tall) * var(--u));
+    border: solid color-mix(in oklab, var(--line-strong) 55%, transparent);
+    border-width: 1px 1px 0 0;
+    border-radius: 0 3px 0 0;
+  }
+  .book[data-open] .gap { display: none; }
+
+  .panel {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: var(--lift);
+    align-items: flex-end;
+    gap: 28px;
+    padding: 0 24px 0 0;
+    perspective: 1400px;
+  }
+  .cover {
+    flex: 0 1 auto;
+    height: calc(var(--tall) * var(--u));
+    width: calc(var(--tall) * 0.66 * var(--u));
+    border-radius: 0 3px 3px 0;
+    box-shadow: var(--shadow-float);
+    transform-origin: left;
+    animation: turn 420ms var(--ease-out);
+  }
+  .facts {
+    min-width: 280px;
+    animation: appear 260ms 120ms var(--ease-out) backwards;
+  }
+
+  .firstSlot { margin-inline: auto; }
+  .first { --height: var(--novel); }
+  .first:hover { transform: translateY(-5px); }
+}
+
+@keyframes turn {
+  from { transform: rotateY(82deg); }
+}
+@keyframes appear {
+  from { opacity: 0; }
+}

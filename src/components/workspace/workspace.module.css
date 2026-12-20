@@ -1,0 +1,63 @@
+/*
+ * The page starts where the chapter list ends and takes the room there is. What the sheet does not need is table, and
+ * that is where a tool panel lies down, so opening one does not move the text on a wide screen.
+ */
+.sheet { position: relative; flex: 1 1 var(--sheet); min-inline-size: 0; background: var(--page); }
+.table { display: none; }
+
+@media (width >= 64rem) {
+  .sheet { box-shadow: 4px 0 10px -6px var(--shadow); }
+  .table { display: block; flex: 0 1000 20rem; }
+  .focused .sheet { flex-grow: 0; box-shadow: 0 0 10px -4px var(--shadow); }
+}
+
+/*
+ * Only contents fade. A toolbar or rail with a see-through ground would let the text show behind it.
+ * A part that says something is wrong stays as it is, because nothing inside a faded part can stand out from it.
+ */
+.desk [data-fades], .desk :global(.editor-toolbar-row) { transition: opacity 400ms var(--ease-out); }
+@media not (prefers-contrast: more) {
+  .desk[data-calm] [data-fades]:not(:focus-within, :has([data-trouble], [role="alert"], :is(p, span):global(.text-danger))),
+  .desk[data-calm] :global(.editor-toolbar-row):not(:focus-within) { opacity: 0.7; }
+}
+
+/*
+ * Below this width Search and Checks lie over the lower part of the screen. The page ends where they start, rather than
+ * running on underneath, so whatever scrolls a match or a finding into view brings it to the part that can be seen.
+ */
+.shared { padding-block-end: 45dvh; }
+
+/* A tooltip has said its piece once its button is pressed, and would cover the panel that opens below it. */
+.bar button[data-pressed] + [aria-hidden] { display: none; }
+
+.title { field-sizing: content; }
+
+/* On paper: the title and the text of the open chapter, in black, over as many pages as they need. */
+@media print {
+  :global(body):has(.desk) { background: white; }
+  .desk {
+    --ink: black;
+    --ink-soft: black;
+    --green: black;
+    --page: white;
+    padding: 0;
+    color: black;
+  }
+  .desk > :not(:has(main)), .desk > div > :not(main), .table,
+  :global(body):has(.desk) > :global([popover]) { display: none; }
+  /* Boxes that scroll or stretch would cut the text off after the first page. */
+  .desk, .desk > div:has(main), .desk main, .desk main > div { display: block; block-size: auto; overflow: visible; }
+  .desk .sheet { box-shadow: none; }
+
+  .desk :global(.manuscript-page) { max-inline-size: none; }
+  .desk :global(.manuscript) { padding: 2rem 0 0; }
+  .desk :global(:is(.comment-button, .editor-popover, .image-uploading, .ProseMirror-gapcursor)),
+  .desk :global(.is-editor-empty)::before { display: none; }
+  /* Comments, checks, search matches and what is selected. */
+  .desk :global(.manuscript :is(.comment, .check, .check-active, .bg-mark, .bg-mark-active, .search-active, .selection, .ProseMirror-selectednode)) {
+    border: 0;
+    outline: 0;
+    background: none;
+    text-decoration-line: none;
+  }
+}

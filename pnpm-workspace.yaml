@@ -1,0 +1,6 @@
+ignoredBuiltDependencies:
+  - sharp
+  - unrs-resolver
+
+# New package versions wait 7 days, so a hijacked release is usually caught before it gets here.
+minimumReleaseAge: 10080

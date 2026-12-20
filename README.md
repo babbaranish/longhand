@@ -1,0 +1,113 @@
+# Longhand
+
+[![CI](https://github.com/babbaranish/longhand/actions/workflows/ci.yml/badge.svg)](https://github.com/babbaranish/longhand/actions/workflows/ci.yml)
+
+A private place to write novels. It runs on your own computer, for one writer, and never sends your words anywhere.
+
+## What it does
+
+- **A shelf of books.** Every project is a book whose spine gets thicker as you write.
+- **A calm page.** Parts, chapters and scenes on the left, your text in the middle, and nothing else when you turn on focus mode.
+- **Built to keep your text safe.** Each change is kept in your browser first, then on your computer. You can go on writing without a connection, and in two windows at once.
+- **Versions.** Save a named version, look back at older ones, and restore any of them.
+- **Comments.** Highlight some text and leave yourself a comment on it.
+- **Characters and notes,** linked to the chapters they belong to.
+- **Search and replace** across the whole book.
+- **Writing checks.** Spelling, grammar, repeated words and long sentences, checked on your own device. They only underline, and never change your text.
+- **Goals.** Word targets, daily goals and streaks.
+- **Export** to Word, to a typeset 6 by 9 inch PDF, and to plain text.
+- **Works on a phone,** over a private network.
+
+## Set it up
+
+This works on Windows, Mac and Linux. Everyone who does this gets their own private copy, on their own computer.
+
+1. **Install [Docker Desktop](https://www.docker.com/products/docker-desktop/)** and open it once. On Linux, install [Docker Engine](https://docs.docker.com/engine/install/) 28 or newer with the Compose plugin. You also need [Git](https://git-scm.com/downloads) and about 8 GB of free disk space.
+
+2. **Open a terminal.** On Windows that is PowerShell, on a Mac it is Terminal. Get Longhand and start it:
+
+   ```
+   git clone https://github.com/babbaranish/longhand
+   cd longhand
+   docker compose up -d --build
+   ```
+
+3. **Writing on your phone too, or in Safari?** Read [Choose your address first](docs/RUN-LOCALLY.md#choose-your-address-first) now. Your sign-in only works at the address you create it for.
+
+4. **Get your setup code.** It is the part after `=`:
+
+   ```
+   docker compose exec app grep SETUP_CODE /secrets/app.env
+   ```
+
+5. **Open http://longhand.localhost:3210** in Chrome, Edge or Firefox. Enter your name and the setup code, and create your passkey with your fingerprint, your face, a PIN or a security key. There is no password.
+
+6. **Save your recovery codes**, on paper or in a password manager. They are the only way in if you lose your passkey.
+
+7. **Start your first book.**
+
+Every day after that:
+
+| To do this | Run this in the Longhand folder |
+|---|---|
+| Stop Longhand | `docker compose stop` |
+| Start it again | `docker compose start` |
+| Back up your writing | [the backup steps](docs/RUN-LOCALLY.md#back-up-with-docker) |
+| Update to a new version | [the update steps](docs/RUN-LOCALLY.md#update) |
+
+Never run `docker compose down --volumes`, unless you want to delete all your writing. If something does not work, look at [When something goes wrong](docs/RUN-LOCALLY.md#when-something-goes-wrong).
+
+## Other ways to run it
+
+[The guide](docs/RUN-LOCALLY.md) has every step in plain words: running without Docker on a Mac, updating, backups, writing on your phone, removing everything, and what to do when something goes wrong.
+
+## How your writing is kept safe
+
+Text goes to your browser's own storage first, then to a Postgres database on your computer. Edits from several windows or devices are merged, so neither side is lost. Versions are saved as you go, and before every restore and every replace.
+
+None of that helps when the disk breaks, so **make backups**:
+
+- **With Docker** you make them yourself, with [a few commands](docs/RUN-LOCALLY.md#back-up-with-docker). They are not encrypted.
+- **On a Mac without Docker** they are [encrypted and made every day](docs/RUN-LOCALLY.md#daily-backup-on-a-mac), once you turn that on.
+
+## Security and privacy
+
+- Longhand only answers on your own computer. No accounts elsewhere, no tracking, no AI services. Once installed, it makes no connections to the internet.
+- You sign in with a passkey. Recovery codes are the only other way in.
+- The app uses a database login that can only read and change rows.
+- The browser that makes your PDFs runs in its sandbox, with scripts and network access off.
+
+**Never put Longhand on the public internet.** It is not made for that. See [SECURITY.md](SECURITY.md) for this and for reporting a problem.
+
+## Limits
+
+- One writer. There is no sharing and no working together.
+- Longhand does not encrypt the database and the images. Turn on disk encryption (BitLocker, FileVault or LUKS), and use a passcode on your phone.
+- Each browser keeps a copy of your text until you sign out there.
+- A program running under your own user account can read your files, and so your writing.
+- On a Mac without Docker, Postgres usually lets any program on the Mac in without a password. [You can change that.](docs/RUN-LOCALLY.md#make-postgres-ask-for-a-password)
+- Safari does not open `longhand.localhost`. It does work with the address for your phone.
+- The writing checks are for English.
+
+## Built with
+
+[Next.js](https://nextjs.org), [React](https://react.dev), [Postgres](https://www.postgresql.org) with [Drizzle](https://orm.drizzle.team), [Tiptap](https://tiptap.dev) and [Yjs](https://yjs.dev) for the editor, [Harper](https://writewithharper.com) for the writing checks, [Better Auth](https://www.better-auth.com) for passkeys, and the typefaces Literata and Instrument Sans.
+
+## Development
+
+You need Node 24, pnpm 10 and Docker.
+
+```
+pnpm install
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+The database tests use a throwaway Postgres in Docker. Start it with `pnpm db:test:up`, run `pnpm test:db`, and stop it with `pnpm db:test:down`. The same checks run on GitHub for every push and pull request. The tests that make a PDF with Google Chrome run only on a Mac.
+
+To change the tables, edit the files in `src/server/db`, run `pnpm db:generate`, and add the new file to `tests/db/compose.yml`.
+
+## Licence
+
+[MIT](LICENSE). Parts made by others are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

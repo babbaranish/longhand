@@ -1,0 +1,18 @@
+/* A violet tint and a solid line: search matches are yellow, and writing checks have wavy lines and no tint. */
+.comment {
+  border-block-end: 2px solid var(--comment-line);
+  cursor: pointer;
+}
+.manuscript .comment:not(.bg-mark, .bg-mark-active, .check-active) { background: var(--comment); }
+
+.comment-active {
+  border-block-end-width: 3px;
+  /* An outline still shows where the system replaces background colours. */
+  outline: 1px solid var(--comment-line);
+  /* Clear of the toolbar above and a phone's keyboard below, as for search matches in editor.css. */
+  scroll-margin-block: 6rem 30vh;
+}
+
+@media print {
+  .manuscript .comment:not(.bg-mark) { background: none; border: 0; outline: 0; }
+}

@@ -1,0 +1,115 @@
+import type { Page } from "@playwright/test";
+import { DEFAULT_PREFERENCES, type Preferences } from "@/lib/types";
+import { expect, test, type Api } from "./fixtures";
+
+const LIGHT = "rgb(220, 227, 228)";
+const DARK = "rgb(18, 25, 34)";
+const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const saved = (api: Api) => api.call<Preferences>("GET", "/api/preferences");
+
+test("light, dark and system themes hold from the first paint after a reload", async ({ page, api }) => {
+  // Notes the colour at every frame from the moment there is a body, so one wrong frame is enough to fail.
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { seen: string[] }).seen = seen;
+    const note = () => {
+      if (document.body) seen.push(getComputedStyle(document.body).backgroundColor);
+      if (performance.now() < 1500) requestAnimationFrame(note);
+    };
+    note();
+  });
+  const firstFrames = async () => {
+    await page.reload();
+    await page.waitForTimeout(800);
+    return [...new Set(await page.evaluate(() => (window as unknown as { seen: string[] }).seen))]
+      // Before the stylesheet arrives nothing is painted yet.
+      .filter((colour) => colour !== "rgba(0, 0, 0, 0)");
+  };
+  await api.startFresh();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/settings");
+  expect(await background(page)).toBe(LIGHT);
+
+  await page.getByLabel("Dark", { exact: true }).check();
+  expect(await background(page)).toBe(DARK);
+  await expect.poll(async () => (await saved(api)).theme).toBe("dark");
+  expect(await firstFrames()).toEqual([DARK]);
+
+  await page.getByLabel("Light", { exact: true }).check();
+  await expect.poll(async () => (await saved(api)).theme).toBe("light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  expect(await firstFrames()).toEqual([LIGHT]);
+
+  await page.getByLabel("Match my device").check();
+  await expect.poll(async () => (await saved(api)).theme).toBe("system");
+  expect(await firstFrames()).toEqual([DARK]);
+  await page.emulateMedia({ colorScheme: "light" });
+  expect(await background(page)).toBe(LIGHT);
+});
+
+test("font, size, toolbar, goal and shortcuts are kept after a reload", async ({ page, api }) => {
+  await api.startFresh();
+  await page.goto("/settings");
+  await page.getByLabel("Font").selectOption("Typewriter");
+  await page.getByLabel("Text size").focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.getByRole("switch", { name: "Strikethrough" }).click();
+  await page.getByRole("button", { name: "Move up, Italic" }).click();
+  await page.getByLabel("Words a day").fill("750");
+  await page.getByLabel("Words a day").press("Enter");
+  await page.getByRole("button", { name: "Change the shortcut for New chapter" }).click();
+  await page.keyboard.press("Meta+Shift+J");
+
+  await expect.poll(() => saved(api)).toMatchObject({
+    editorFont: "typewriter", fontSize: 21, dailyGoal: 750, shortcuts: { newChapter: "Mod-Shift-j" },
+  });
+  const { toolbar } = await saved(api);
+  expect(toolbar).not.toContain("strike");
+  expect(toolbar.indexOf("italic")).toBe(toolbar.indexOf("bold") - 1);
+
+  await page.reload();
+  await expect(page.getByLabel("Font")).toHaveValue("typewriter");
+  await expect(page.getByLabel("Text size")).toHaveValue("21");
+  await expect(page.getByRole("switch", { name: "Strikethrough" })).not.toBeChecked();
+  await expect(page.getByLabel("Words a day")).toHaveValue("750");
+  await expect(page.getByText("⌘⇧J")).toBeVisible();
+});
+
+test("a shortcut that is taken is refused, and reset brings the defaults back", async ({ page, api }) => {
+  await api.startFresh();
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Change the shortcut for New chapter" }).click();
+  await page.keyboard.press("Meta+f");
+  await expect(page.getByText("⌘F is already used for Search.")).toBeVisible();
+  expect((await saved(api)).shortcuts).toEqual(DEFAULT_PREFERENCES.shortcuts);
+  await page.getByRole("button", { name: "Change the shortcut for Focus mode" }).click();
+  await page.keyboard.press("F8");
+  await expect.poll(async () => (await saved(api)).shortcuts.focusMode).toBe("F8");
+  await page.getByRole("button", { name: "Reset shortcuts" }).click();
+  await expect.poll(async () => (await saved(api)).shortcuts).toEqual(DEFAULT_PREFERENCES.shortcuts);
+});
+
+test("a setting the server does not take is put back and says so", async ({ page, api, allowed }) => {
+  await api.startFresh();
+  allowed.push(/Failed to load resource.* 500 /);
+  await page.goto("/settings");
+  await page.route("**/api/preferences", (route) =>
+    route.fulfill({ status: 500, json: { error: { code: "server", message: "Something went wrong on the server." } } }),
+  );
+  await page.getByLabel("Dark", { exact: true }).click();
+  await expect(page.getByText("Could not save that change, so it was undone. Try again.")).toBeVisible();
+  await expect(page.getByLabel("Match my device")).toBeChecked();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "system");
+});
+
+test("new recovery codes are shown once", async ({ page, api }) => {
+  await api.startFresh();
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Make new recovery codes" }).click();
+  const dialog = page.getByRole("dialog", { name: "Make new recovery codes" });
+  await expect(dialog.getByText("Your current recovery codes will stop working")).toBeVisible();
+  // Cancelled, because the recovery code test needs the codes from setup.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+});

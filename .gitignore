@@ -1,0 +1,62 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.*
+.yarn/
+.pnpm-store/
+
+# builds
+/.next/
+/out/
+/build/
+/dist/
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+
+# settings and secrets
+.env*
+!.env.example
+*.pem
+*.key
+
+# manuscripts must never end up in git: data, backups and database dumps
+/data/
+/backups/
+*.lhbackup
+*.lhbackup.partial
+*.backup
+*.dump
+*.sql.gz
+/longhand-images*
+/pgdata/
+
+# test output
+/coverage/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+trace.zip
+*.webm
+
+# logs
+*.log
+*.log.*
+
+# editors and systems
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.swp
+*~
+
+# local tools and internal working notes
+.claude/
+.impeccable/
+/docs/superpowers/
