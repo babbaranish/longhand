@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui";
 import { display, findConflict, fromEvent } from "@/lib/editor/shortcuts";
 import { DEFAULT_PREFERENCES, SHORTCUT_ACTIONS, type Preferences, type ShortcutAction } from "@/lib/types";
+import { Keys } from "./Keys";
 import { Section } from "./PageFrame";
 import type { SavePreferences } from "./usePreferences";
 
@@ -69,7 +70,7 @@ export function ShortcutsSection({ prefs, save }: { prefs: Preferences; save: Sa
               <span className="text-sm">{LABELS[action]}</span>
               <div className="flex items-center gap-2">
                 <span className="text-sm text-ink-soft">
-                  {recording === action ? "Press the new keys" : display(prefs.shortcuts[action])}
+                  {recording === action ? "Press the new keys" : <Keys keys={prefs.shortcuts[action]} />}
                 </span>
                 <Button
                   variant="quiet"

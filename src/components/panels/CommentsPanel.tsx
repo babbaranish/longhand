@@ -129,7 +129,7 @@ function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: 
 }
 
 const Quote = ({ text }: { text: string }) => (
-  <span className="line-clamp-3 underline decoration-(--comment-line) decoration-2 underline-offset-4 font-serif text-sm text-ink-soft wrap-anywhere">{text}</span>
+  <span className="line-clamp-3 underline decoration-(--comment-line) decoration-2 underline-offset-2 font-serif text-sm text-ink-soft wrap-anywhere">{text}</span>
 );
 
 const when = (iso: string) =>

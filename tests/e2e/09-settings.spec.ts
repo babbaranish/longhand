@@ -113,3 +113,31 @@ test("new recovery codes are shown once", async ({ page, api }) => {
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
 });
+
+// A difference React does not expect is a console error, which fails any test here.
+test("shortcuts show this computer's symbols, whatever the server runs on", async ({ page }) => {
+  const sent = await (await page.request.get("/settings")).text();
+  expect(sent).toContain("Ctrl+");
+  expect(sent).not.toContain("\u2318");
+  await page.goto("/settings");
+  await expect(page.locator("main")).toContainText("\u2318");
+  await expect(page.locator("main")).not.toContainText("Ctrl+");
+  await page.reload();
+  await expect(page.locator("main")).toContainText("\u2318");
+});
+
+test("a browser without the theme cookie gets the saved theme, and paints it first the next time", async ({ openBrowser, api }) => {
+  await api.call("PATCH", "/api/preferences", { theme: "dark" });
+  const context = await openBrowser({ colorScheme: "light" });
+  await context.clearCookies({ name: "theme" });
+  const page = await context.newPage();
+  const answer = await page.goto("/");
+  expect(await answer!.text()).not.toContain('data-theme="dark"');
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect.poll(async () => (await context.cookies()).find(({ name }) => name === "theme")?.value).toBe("dark");
+  // What the server sends is what is painted first, so it has to be dark before any script runs.
+  const next = await page.reload();
+  expect(await next!.text()).toContain('data-theme="dark"');
+  await expect(html).toHaveAttribute("data-theme", "dark");
+});

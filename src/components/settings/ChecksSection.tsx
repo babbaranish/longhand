@@ -1,8 +1,8 @@
 import { Button, Switch } from "@/components/ui";
 // Imported from rules, not the index, so the checker itself stays out of this page's bundle.
 import { ruleName } from "@/lib/checks/rules";
-import { display } from "@/lib/editor/shortcuts";
 import type { Preferences } from "@/lib/types";
+import { Keys } from "./Keys";
 import { Section } from "./PageFrame";
 import { focusTargetAfter } from "./focus";
 import type { SavePreferences } from "./usePreferences";
@@ -19,7 +19,7 @@ export function ChecksSection({ prefs, save }: { prefs: Preferences; save: SaveP
         />
         <p id="underline-hint" className="text-sm text-ink-soft">
           Marks spelling, grammar and repeated words. Click a marked word for suggestions, or press{" "}
-          {display(prefs.shortcuts.checkWord)} with the cursor in it. On a phone, words are only marked while the checks panel
+          <Keys keys={prefs.shortcuts.checkWord} /> with the cursor in it. On a phone, words are only marked while the checks panel
           is open, to save memory.
         </p>
       </div>
