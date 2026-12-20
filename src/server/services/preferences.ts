@@ -6,7 +6,7 @@ import { DEFAULT_PREFERENCES, type Preferences } from "@/lib/types";
 const { preferences } = schema;
 
 /** Saved settings over the defaults. Shortcuts merge key by key, so one saved key keeps the rest. */
-function merge(saved: Partial<Preferences>): Preferences {
+export function withDefaults(saved: Partial<Preferences>): Preferences {
   return {
     ...DEFAULT_PREFERENCES,
     ...saved,
@@ -20,7 +20,7 @@ export async function getPreferences(userId: string): Promise<Preferences> {
     .from(preferences)
     .where(eq(preferences.userId, userId))
     .limit(1);
-  return merge(row?.data ?? {});
+  return withDefaults(row?.data ?? {});
 }
 
 /**
@@ -44,5 +44,5 @@ export async function updatePreferences(userId: string, patch: Partial<Preferenc
       },
     })
     .returning({ data: preferences.data });
-  return merge(row.data);
+  return withDefaults(row.data);
 }

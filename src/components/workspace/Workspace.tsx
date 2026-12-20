@@ -11,11 +11,13 @@ import { usePreferences } from "@/components/settings/usePreferences";
 import { Button, Sheet, useToast } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { api, ApiError } from "@/lib/api";
+import { closeCard, openCard, updateChecks } from "@/lib/checks/extension";
 import { startComment } from "@/lib/comments/extension";
 import { hasUnsavedLocalText, syncLeftovers } from "@/lib/manuscript/local";
 import { outline, spokenName, type Place } from "@/lib/outline";
 import type { NodeKind, Preferences, Project, Section, ShortcutAction, ToolPanel as Tool, TreeNode } from "@/lib/types";
 import { createCalm } from "./calm";
+import { CheckCard } from "./CheckCard";
 import { createDeparture, type Wait } from "./departure";
 import { Opening } from "./Opening";
 import { ChapterText, EmptyBook, PartChapters, type TextActions } from "./Page";
@@ -57,6 +59,8 @@ const never = () => () => {};
 /** Room for rails beside the page, and room for two of them at once. */
 const WIDE = "(width >= 64rem)";
 const ROOMY = "(width >= 80rem)";
+/** The checker takes a few hundred MB, which a phone should only give when asked. */
+const PHONE = "(pointer: coarse) and (width < 48rem)";
 function useMedia(media: string) {
   return useSyncExternalStore(
     useCallback((changed) => {
@@ -85,6 +89,7 @@ function Desk({ project, tree: sentTree, preferences: sentPreferences, asked }: 
   const router = useRouter();
   const wide = useMedia(WIDE);
   const roomy = useMedia(ROOMY);
+  const phone = useMedia(PHONE);
 
   const [queue] = useState(() => new TreeQueue(sentTree));
   const tree = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
@@ -362,6 +367,14 @@ function Desk({ project, tree: sentTree, preferences: sentPreferences, asked }: 
     return () => void editor.off("showComments", show);
   }, [editor]);
 
+  const { dictionary, ignoredRules, underlineChecks } = prefs;
+  const writing = underlineChecks && !phone;
+  // In focus mode a click is only a click. A drawer would cover the card, so there the drawer wins.
+  const cards = !focusMode && !sheet;
+  useEffect(() => {
+    if (editor) updateChecks(editor, { writing, cards, dictionary, ignoredRules });
+  }, [editor, writing, cards, dictionary, ignoredRules]);
+
   function toggleChapters() {
     if (!wide) return setSheet("chapters");
     if (focusMode) {
@@ -420,11 +433,20 @@ function Desk({ project, tree: sentTree, preferences: sentPreferences, asked }: 
       // With nothing selected, the panel says how to add one.
       if (!inText || !editor || !startComment(editor)) openTool("comments");
     },
+    checkWord: () => {
+      if (editor && !openCard(editor)) toast("There is no underlined word at the cursor.");
+    },
   };
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target instanceof Element ? event.target : document.body;
     if (event.isComposing || document.querySelector("dialog:modal")) return;
     if (event.key === "Escape") {
+      if (editor && closeCard(editor)) {
+        event.preventDefault();
+        event.stopPropagation();
+        editor.view.focus();
+        return;
+      }
       // A menu or the link form that is open closes first. The place for toasts is a popover too, and always open.
       if (focusMode && !document.querySelector('[role="menu"]:popover-open') && !target.closest(".editor-popover")) leaveFocusMode();
       return;
@@ -580,6 +602,10 @@ function Desk({ project, tree: sentTree, preferences: sentPreferences, asked }: 
           </aside>
         )}
       </div>
+
+      {editor && (
+        <CheckCard editor={editor} preferences={prefs} onPreferences={onPreferences} onAllChecks={() => openTool("checks")} />
+      )}
 
       {!wide && (
         <>

@@ -1,4 +1,4 @@
-import { Button } from "@/components/ui";
+import { Button, Switch } from "@/components/ui";
 // Imported from rules, not the index, so the checker itself stays out of this page's bundle.
 import { ruleName } from "@/lib/checks/rules";
 import type { Preferences } from "@/lib/types";
@@ -9,9 +9,21 @@ import type { SavePreferences } from "./usePreferences";
 export function ChecksSection({ prefs, save }: { prefs: Preferences; save: SavePreferences }) {
   return (
     <Section id="checks" title="Writing checks">
+      <div className="grid gap-1">
+        <Switch
+          label="Underline while I write"
+          checked={prefs.underlineChecks}
+          onChange={(underlineChecks) => void save({ underlineChecks })}
+          aria-describedby="underline-hint"
+        />
+        <p id="underline-hint" className="text-sm text-ink-soft">
+          Marks spelling, grammar and repeated words. Click a marked word for suggestions. On a phone, words are only marked
+          while the checks panel is open, to save memory.
+        </p>
+      </div>
       <ListBlock
         title="Personal dictionary"
-        empty="No words yet. Words you add to the dictionary in the checks panel appear here."
+        empty="No words yet. Words you add to the dictionary appear here."
         items={prefs.dictionary}
         onRemove={(word) => void save({ dictionary: prefs.dictionary.filter((item) => item !== word) })}
       />

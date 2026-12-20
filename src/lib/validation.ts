@@ -119,5 +119,6 @@ export const preferencesUpdate = z
     dailyGoal: z.number().int().min(0).max(100_000),
     dictionary: z.array(line(100).min(1)).max(10_000),
     ignoredRules: z.array(line(100).min(1)).max(1_000),
+    underlineChecks: z.boolean(),
   })
   .partial();

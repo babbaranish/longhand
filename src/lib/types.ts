@@ -178,7 +178,7 @@ export const TOOLBAR_ITEMS = [
 export type ToolbarItem = (typeof TOOLBAR_ITEMS)[number];
 
 export const SHORTCUT_ACTIONS = [
-  "focusMode", "search", "newChapter", "saveVersion", "toggleChapters", "toggleTools", "sceneBreak", "comment",
+  "focusMode", "search", "newChapter", "saveVersion", "toggleChapters", "toggleTools", "sceneBreak", "comment", "checkWord",
 ] as const;
 export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
 
@@ -199,6 +199,8 @@ export interface Preferences {
   dailyGoal: number;
   dictionary: string[];
   ignoredRules: string[];
+  /** underline spelling, grammar and repeated words without the checks panel */
+  underlineChecks: boolean;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -219,10 +221,12 @@ export const DEFAULT_PREFERENCES: Preferences = {
     toggleTools: "Mod-Alt-]",
     sceneBreak: "Mod-Enter",
     comment: "Mod-Alt-a",
+    checkWord: "Mod-'",
   },
   dailyGoal: 500,
   dictionary: [],
   ignoredRules: [],
+  underlineChecks: true,
 };
 
 /** Name of the Y.XmlFragment that holds a chapter's content. Never change: stored manuscripts depend on it. */

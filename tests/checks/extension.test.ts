@@ -1,11 +1,14 @@
 import { getSchema, type Editor } from "@tiptap/core";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
-import type { EditorView } from "@tiptap/pm/view";
+import type { DecorationSet, EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import StarterKit from "@tiptap/starter-kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acceptSuggestion,
+  chooseFinding,
+  closeCard,
+  openCard,
   checksPlugin,
   checksState,
   ignoreOnce,
@@ -41,8 +44,9 @@ function paragraph(parts: Inline[]) {
 /** Enough of an editor to run the plugin without a page: a state, a dispatch and the plugin's own view. */
 function open(paragraphs: (string | Inline[])[], options: Partial<ChecksOptions> = {}) {
   const doc = schema.node("doc", null, paragraphs.map((p) => paragraph(typeof p === "string" ? [{ text: p }] : p)));
-  const plugin = checksPlugin({ enabled: true, dictionary: [], ignoredRules: [], ...options });
+  const plugin = checksPlugin({ panel: true, writing: false, cards: true, dictionary: [], ignoredRules: [], ...options });
   const view = {
+    editable: true,
     scrolledTo: [] as string[],
     focused: false,
     focus: () => void (view.focused = true),
@@ -57,7 +61,19 @@ function open(paragraphs: (string | Inline[])[], options: Partial<ChecksOptions>
   };
   const pluginView = plugin.spec.view!(view as unknown as EditorView);
   const editor = { view, isEditable: true, get state() { return view.state; } } as unknown as Editor;
+  const drawn = () =>
+    (plugin.props.decorations!.call(plugin, view.state) as DecorationSet)
+      .find(undefined, undefined, (spec) => spec.finding)
+      .map(({ from, to }) => view.state.doc.textBetween(from, to));
+  /** Where the mouse goes down can differ from where it comes up, because the page may scroll under it. */
+  const click = (position: number, pressed = true, released = pressed) => {
+    const event = (on: boolean) => ({ target: { closest: () => (on ? {} : null) } }) as unknown as MouseEvent;
+    plugin.props.handleDOMEvents!.mousedown!.call(plugin, view as unknown as EditorView, event(pressed));
+    plugin.props.handleClick!.call(plugin, view as unknown as EditorView, position, event(released));
+  };
   return {
+    drawn,
+    click,
     editor,
     view,
     close: () => pluginView.destroy!(),
@@ -87,14 +103,14 @@ describe("checking", () => {
   });
 
   it("does nothing at all while switched off, and starts when switched on", async () => {
-    const page = open(["I saw teh sea."], { enabled: false });
+    const page = open(["I saw teh sea."], { panel: false });
     await settle(2000);
     expect(engine.asked).toBe(0);
     expect(checksState(page.editor)!.status).toBe("off");
-    updateChecks(page.editor, { enabled: true });
+    updateChecks(page.editor, { panel: true });
     await settle();
     expect(page.shown()).toEqual(["teh"]);
-    updateChecks(page.editor, { enabled: false });
+    updateChecks(page.editor, { panel: false });
     expect(page.shown()).toEqual([]);
   });
 
@@ -291,6 +307,231 @@ describe("the number found", () => {
     updateChecks(page.editor, { dictionary: ["teh"] });
     await settle();
     expect(checksState(page.editor)!.found).toBe(0);
+  });
+});
+
+describe("underlining while writing, without the panel", () => {
+  const WRITING = { panel: false, writing: true };
+  const START = 1000;
+  const LONG = `${"so and ".repeat(22)}so.`;
+
+  it("starts only when the page is idle", async () => {
+    const page = open(["I saw teh sea."], WRITING);
+    await settle();
+    expect(engine.asked).toBe(0);
+    await settle(START);
+    expect(page.drawn()).toEqual(["teh"]);
+  });
+
+  it("underlines slips and doubled words, and leaves style to the panel", async () => {
+    const page = open(["The lantern lit teh the the sea. A lantern. " + LONG], WRITING);
+    await settle(START);
+    expect(page.drawn()).toEqual(["teh", "the the"]);
+    expect(page.shown()).toEqual(["teh", "the the"]);
+    updateChecks(page.editor, { panel: true });
+    await settle();
+    expect(page.drawn()).toHaveLength(4);
+    updateChecks(page.editor, { panel: false });
+    expect(page.drawn()).toEqual(["teh", "the the"]);
+  });
+
+  it("keeps its underlines while the panel opens and closes", async () => {
+    const page = open(["Up teh hill."], WRITING);
+    await settle(START);
+    updateChecks(page.editor, { panel: true });
+    expect(page.drawn()).toEqual(["teh"]);
+    updateChecks(page.editor, { panel: false });
+    expect(page.drawn()).toEqual(["teh"]);
+    updateChecks(page.editor, { writing: false });
+    expect(page.drawn()).toEqual([]);
+  });
+
+  it("underlines the word being typed once the writer rests", async () => {
+    const page = open(["I saw a ship."], WRITING);
+    await settle(START);
+    page.change((tr) => {
+      const typed = tr.insertText(" teh", 14);
+      return typed.setSelection(TextSelection.create(typed.doc, 18));
+    });
+    await settle(800);
+    expect(page.drawn()).toEqual([]);
+    await settle(800);
+    expect(page.drawn()).toEqual(["teh"]);
+  });
+
+  it("goes on underlining a word at the caret that gets a comment or a style", async () => {
+    const page = open(["I saw teh sea."], WRITING);
+    await settle(START);
+    page.change((tr) => tr.setSelection(TextSelection.create(tr.doc, 10)));
+    page.change((tr) => tr.addMark(7, 10, page.view.state.schema.marks.bold.create()));
+    expect(page.drawn()).toEqual(["teh"]);
+  });
+
+  it("does not draw anything again when a check finds the same", async () => {
+    const page = open(["Near teh sea.", "Far teh sea."], WRITING);
+    await settle(START);
+    const before = visibleFindings(page.view.state)[0].finding;
+    page.change((tr) => tr.insertText(" More.", page.view.state.doc.content.size - 1));
+    expect(page.drawn()).toEqual(["teh", "teh"]);
+    await settle(800);
+    expect(visibleFindings(page.view.state)[0].finding).toBe(before);
+  });
+
+  it("shows nothing when the engine cannot load, and tries again by itself after a while", async () => {
+    engine.fails = true;
+    const page = open(["Off teh coast the the boat."], WRITING);
+    await settle(START);
+    expect(page.drawn()).toEqual([]);
+    engine.fails = false;
+    page.change((tr) => tr.insertText("So ", 1));
+    await settle(800);
+    expect(page.drawn()).toEqual([]);
+    await settle(60_000);
+    page.change((tr) => tr.insertText("And ", 1));
+    await settle(800);
+    expect(page.drawn()).toEqual(["teh", "the the"]);
+  });
+
+  it("keeps what it has when the engine cannot start again", async () => {
+    const page = open(["On teh quay."], WRITING);
+    await settle(START);
+    engine.fails = true;
+    page.change((tr) => tr.insertText("Then ", 1));
+    await settle(800);
+    expect(page.drawn()).toEqual(["teh"]);
+    updateChecks(page.editor, { panel: true });
+    await settle();
+    expect(checksState(page.editor)!.status).toBe("failed");
+  });
+});
+
+describe("the card", () => {
+  const start = async (options: Partial<ChecksOptions> = {}) => {
+    const page = open(["I saw teh sea and teh sky."], { panel: false, writing: true, ...options });
+    await settle(1000);
+    return page;
+  };
+  const card = (page: Awaited<ReturnType<typeof start>>) => checksState(page.editor)!.card;
+  const at = (page: Awaited<ReturnType<typeof start>>, position: number) =>
+    page.change((tr) => tr.setSelection(TextSelection.create(tr.doc, position)));
+
+  it("opens for a clicked word without taking the keyboard, and closes on a click elsewhere", async () => {
+    const page = await start();
+    page.click(8);
+    expect(card(page)).toEqual({ id: page.first().finding.id, focus: false });
+    page.click(2, false);
+    expect(card(page)).toBeNull();
+  });
+
+  it("does not open for a click in the space after a word at the end of a line", async () => {
+    const page = await start();
+    page.click(10, false);
+    expect(card(page)).toBeNull();
+  });
+
+  it("opens for the word that was pressed when the page scrolls under the mouse", async () => {
+    const page = await start();
+    page.click(8, true, false);
+    expect(card(page)).not.toBeNull();
+    page.click(10, false, true);
+    expect(card(page)).toBeNull();
+  });
+
+  it("opens from the keyboard for the word the caret is in or touches, and says when there is none", async () => {
+    const page = await start();
+    at(page, 10);
+    expect(openCard(page.editor)).toBe(true);
+    expect(card(page)).toEqual({ id: page.first().finding.id, focus: true });
+    at(page, 2);
+    expect(card(page)).toBeNull();
+    expect(openCard(page.editor)).toBe(false);
+  });
+
+  it("stays while the caret is in its word and closes when the writer types on", async () => {
+    const page = await start();
+    for (const [typed, position] of [["x", 9], [" ", 10]] as const) {
+      at(page, position);
+      page.click(8);
+      expect(card(page)).not.toBeNull();
+      page.change((tr) => tr.insertText(typed));
+      expect(card(page)).toBeNull();
+      page.change((tr) => tr.delete(position, position + 1));
+      await settle(2000);
+    }
+  });
+
+  it("stays open with the keyboard when the text changes elsewhere, as when another device syncs", async () => {
+    const page = await start();
+    at(page, 8);
+    openCard(page.editor);
+    const before = card(page);
+    page.change((tr) => tr.insertText("Now ", 1));
+    expect(card(page)).toBe(before);
+    await settle(2000);
+    expect(card(page)).toEqual(before);
+  });
+
+  it("keeps the keyboard when an identical word before it goes and its finding is counted again", async () => {
+    const page = open(["I saw teh sea.", "I saw teh sea."], { panel: false, writing: true });
+    await settle(1000);
+    at(page, 25);
+    openCard(page.editor);
+    const before = card(page)!;
+    page.change((tr) => tr.delete(7, 11));
+    await settle(2000);
+    expect(card(page)).toEqual({ id: page.first().finding.id, focus: true });
+    expect(card(page)!.id).not.toBe(before.id);
+  });
+
+  it("scrolls to its word when the keyboard opens it", async () => {
+    const page = await start();
+    at(page, 8);
+    openCard(page.editor);
+    expect(page.view.scrolledTo).toEqual([".check-active"]);
+  });
+
+  it("does not open for a finding that is not underlined", async () => {
+    engine.fails = true;
+    const page = open(["I saw the the sea."], { panel: false, writing: true });
+    await settle(1000);
+    at(page, 9);
+    expect(page.drawn()).toEqual([]);
+    expect(openCard(page.editor)).toBe(false);
+    expect(card(page)).toBeNull();
+  });
+
+  it("leaves clicks alone in focus mode, and with the panel open, which shows the finding itself", async () => {
+    const quiet = await start({ cards: false });
+    quiet.click(8);
+    expect(card(quiet)).toBeNull();
+    const listed = await start({ panel: true });
+    listed.click(8);
+    expect(card(listed)).toBeNull();
+    expect(checksState(listed.editor)!.activeId).toBe(listed.first().finding.id);
+  });
+
+  it("does not colour words as the caret passes them", async () => {
+    const page = await start();
+    at(page, 8);
+    expect(checksState(page.editor)!.activeId).toBeNull();
+  });
+
+  it("hands its finding to the panel", async () => {
+    const page = await start();
+    const { finding } = page.first();
+    page.click(8);
+    chooseFinding(page.editor, finding);
+    updateChecks(page.editor, { panel: true });
+    await settle();
+    expect(card(page)).toBeNull();
+    expect(checksState(page.editor)!.activeId).toBe(finding.id);
+  });
+
+  it("closes when asked, and tells whether it was open", async () => {
+    const page = await start();
+    page.click(8);
+    expect(closeCard(page.editor)).toBe(true);
+    expect(closeCard(page.editor)).toBe(false);
   });
 });
 

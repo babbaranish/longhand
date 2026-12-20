@@ -15,6 +15,7 @@ const LABELS: Record<ShortcutAction, string> = {
   toggleTools: "Show or hide tools",
   sceneBreak: "Scene break",
   comment: "Comment on the selected words",
+  checkWord: "Suggestions for the underlined word",
 };
 
 export function ShortcutsSection({ prefs, save }: { prefs: Preferences; save: SavePreferences }) {

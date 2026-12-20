@@ -23,7 +23,7 @@ function render(status: ChecksStatus | "closed", found: Finding[] = [], activeId
   let editor: Editor | null = null;
   if (status !== "closed") {
     const doc = schema.node("doc", null, [schema.node("paragraph", null, [schema.text(TEXT)])]);
-    const plugin = checksPlugin({ enabled: true, dictionary: [], ignoredRules: [] });
+    const plugin = checksPlugin({ panel: true, writing: false, cards: true, dictionary: [], ignoredRules: [] });
     const marks = found.map((f) => Decoration.inline(f.start + 1, f.end + 1, {}, { finding: f, edges: "" }));
     let state = EditorState.create({ doc, plugins: [plugin] });
     state = state.apply(

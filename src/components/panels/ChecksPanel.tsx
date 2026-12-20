@@ -4,7 +4,7 @@ import type { Editor as TiptapEditor } from "@tiptap/core";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { Button, IconButton, useToast } from "@/components/ui";
-import { ruleName, type Finding } from "@/lib/checks";
+import { dictionaryWord, ruleName, type Finding } from "@/lib/checks";
 import {
   acceptSuggestion,
   checksState,
@@ -32,7 +32,6 @@ const KIND_LABEL: Record<Kind, string> = {
 const KINDS = Object.keys(KIND_LABEL) as Kind[];
 
 export function ChecksPanel({ editor, preferences, onPreferences }: Props) {
-  const { dictionary, ignoredRules } = preferences;
   const [hidden, setHidden] = useState<Kind[]>([]);
 
   const subscribe = useCallback(
@@ -45,18 +44,14 @@ export function ChecksPanel({ editor, preferences, onPreferences }: Props) {
   const read = () => (editor ? checksState(editor) : undefined);
   const state = useSyncExternalStore(subscribe, read, read);
 
-  // The panel switches the checks on, and leaves them as they were when it closes.
+  // With the panel open everything is checked and shown. The workspace says what is checked without it.
   useEffect(() => {
-    if (!editor || checksState(editor)?.enabled) return;
-    updateChecks(editor, { enabled: true });
+    if (!editor) return;
+    updateChecks(editor, { panel: true });
     return () => {
-      if (!editor.isDestroyed) updateChecks(editor, { enabled: false });
+      if (!editor.isDestroyed) updateChecks(editor, { panel: false });
     };
   }, [editor]);
-
-  useEffect(() => {
-    if (editor) updateChecks(editor, { dictionary, ignoredRules });
-  }, [editor, dictionary, ignoredRules]);
 
   const panel = useRef<HTMLDivElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
@@ -306,7 +301,7 @@ const Row = memo(function Row({ editor, places, activeId, preferences, onPrefere
             variant="quiet"
             size="sm"
             onClick={answer(() =>
-              onPreferences({ dictionary: [...preferences.dictionary, excerpt.replace(/['’]s$/i, "")] }),
+              onPreferences({ dictionary: [...preferences.dictionary, dictionaryWord(finding)] }),
             )}
           >
             Add to dictionary

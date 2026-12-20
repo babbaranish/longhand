@@ -63,6 +63,9 @@ const OWN_NAMES: Record<string, string> = {
   LongSentence: "Long sentence",
 };
 
+/** A name's possessive adds the name itself. */
+export const dictionaryWord = ({ excerpt }: { excerpt: string }) => excerpt.replace(/['’]s$/i, "");
+
 /** The readable name of a rule stored in Preferences.ignoredRules. */
 export function ruleName(rule: string): string {
   return OWN_NAMES[rule] ?? RULES[rule as LintKind]?.name ?? rule;

@@ -21,7 +21,8 @@ export default defineConfig({
     launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1"] },
   },
   webServer: {
-    command: "npx next build && npx next start -H 127.0.0.1 -p 3211",
+    // E2E_KEEP_BUILD=1 tests the build that is already there.
+    command: `${process.env.E2E_KEEP_BUILD ? "" : "npx next build && "}npx next start -H 127.0.0.1 -p 3211`,
     url: `${ORIGIN}/sign-in`,
     timeout: 300_000,
     reuseExistingServer: false,

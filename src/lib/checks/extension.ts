@@ -3,7 +3,8 @@
 import "./checks.css";
 import { Extension, type Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection, type EditorState, type Selection } from "@tiptap/pm/state";
+import { StepMap, type Mapping } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { changes } from "@/lib/editor/changes";
@@ -13,10 +14,26 @@ import { readability, type Readability } from "./readability";
 import type { Finding } from "./types";
 
 const PAUSE = 700;
+/** A writer who stops this long in or right after a word is done with it for now. */
+const REST = 1500;
+/** Where the browser cannot say when it is idle. */
+const SETTLE = 1000;
+/** An engine that did not start, offline for example, is tried again with the next typing after this long. */
+const RETRY = 60_000;
 
 export interface ChecksOptions extends CheckOptions {
-  enabled: boolean;
+  /** The checks panel is open. It lists everything, and what it lists is underlined. */
+  panel: boolean;
+  /** Underline slips while writing, also without the panel. */
+  writing: boolean;
+  /** A click on an underlined word opens its card. */
+  cards: boolean;
 }
+
+const isOn = ({ panel, writing }: ChecksOptions) => panel || writing;
+
+/** Style is the writer's business, so it waits in the panel until asked for. */
+const isStyle = ({ kind, rule }: Finding) => kind === "long_sentence" || rule === "NearbyRepeat";
 
 /** loading: the first time in this visit, which takes a moment. checking: the checker is here, the chapter is new. */
 export type ChecksStatus = "off" | "loading" | "checking" | "ready" | "failed";
@@ -29,7 +46,10 @@ interface ChecksState extends ChecksOptions {
   readability: Readability | null;
   /** How many the last finished check found, for announcing. Left alone while the writer is in the text. */
   found: number | null;
+  /** The finding the panel points at. */
   activeId: string | null;
+  /** The finding shown beside its word. With focus, the keyboard asked for it. */
+  card: { id: string; focus: boolean } | null;
   typing: boolean;
 }
 
@@ -44,24 +64,33 @@ const key = new PluginKey<ChecksState>("checks");
 // Kept for as long as the page is open, so "Ignore once" outlasts a visit to another chapter.
 const ignoredIds = new Set<string>();
 
-/** Underlines findings. Only ever adds decorations, never edits. Off until switched on here or by the checks panel. */
+/** Underlines findings. Only ever adds decorations, never edits. Off until switched on with updateChecks. */
 export function checksExtension(options: Partial<ChecksOptions> = {}): Extension {
   return Extension.create({
     name: "checks",
-    addProseMirrorPlugins: () => [checksPlugin({ enabled: false, dictionary: [], ignoredRules: [], ...options })],
+    addProseMirrorPlugins: () => [checksPlugin({ panel: false, writing: false, cards: false, dictionary: [], ignoredRules: [], ...options })],
   });
 }
 
 export const checksState = (editor: Editor): ChecksState | undefined => key.getState(editor.state);
 
-/** Changes preferences, switches the checks on or off, or tries again after a failure with { status: "checking" }. */
+/** Changes preferences, says where the checks are wanted, or tries again after a failure with { status: "checking" }. */
 export function updateChecks(editor: Editor, patch: Partial<ChecksOptions> & { status?: "checking" }): void {
   const state = checksState(editor);
   if (!state) return;
-  const switched = patch.enabled !== undefined && patch.enabled !== state.enabled;
+  if (Object.entries(patch).every(([name, value]) => state[name as keyof typeof patch] === value)) return;
+  const on = isOn({ ...state, ...patch });
+  const none = DecorationSet.empty;
   set(editor.view, {
     ...patch,
-    ...(switched && { status: patch.enabled ? "checking" : "off", marks: DecorationSet.empty, ignored: DecorationSet.empty, found: null, activeId: null }),
+    ...(patch.panel === true && !state.panel && { found: null, card: null }),
+    ...(patch.panel === false && state.panel && {
+      found: null,
+      activeId: null,
+      marks: state.marks.remove(state.marks.find(undefined, undefined, (spec) => isStyle(spec.finding))),
+    }),
+    ...(patch.cards === false && { card: null }),
+    ...(on !== isOn(state) && { status: on ? "checking" : "off", marks: none, ignored: none, activeId: null, card: null }),
   });
 }
 
@@ -87,6 +116,32 @@ export function ignoreOnce(editor: Editor, { id }: Finding): void {
     found: marks.find().length,
     ignored: state.ignored.add(doc, marksFor(state, id)),
   });
+}
+
+/** Opens the card for the finding at the caret and gives it the keyboard. False when there is none. */
+export function openCard(editor: Editor): boolean {
+  const state = checksState(editor);
+  const id = state && idAt(underlined(editor.state, state), editor.state.selection.from);
+  if (!id) return false;
+  set(editor.view, { card: { id, focus: true } });
+  editor.view.dom.querySelector(".check-active")?.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+/** False when no card was open. */
+export function closeCard(editor: Editor): boolean {
+  if (!checksState(editor)?.card) return false;
+  set(editor.view, { card: null });
+  return true;
+}
+
+/** Hands the finding on the card to the panel, which is about to open. */
+export const chooseFinding = (editor: Editor, { id }: Finding): void => set(editor.view, { activeId: id, card: null });
+
+export function cardFinding(editor: Editor): Finding | null {
+  const state = checksState(editor);
+  const [mark] = state?.card ? marksFor(state, state.card.id) : [];
+  return mark ? (mark.spec.finding as Finding) : null;
 }
 
 /** Selects a finding in the text and scrolls to it. Without focus, the keyboard stays in the panel. */
@@ -132,17 +187,19 @@ export function acceptSuggestion(editor: Editor, finding: Finding, suggestion: s
 }
 
 export function checksPlugin(options: ChecksOptions): Plugin<ChecksState> {
+  let pressedWord = false;
   return new Plugin<ChecksState>({
     key,
     state: {
       init: () => ({
         ...options,
-        status: options.enabled ? "checking" : "off",
+        status: isOn(options) ? "checking" : "off",
         marks: DecorationSet.empty,
         ignored: DecorationSet.empty,
         readability: null,
         found: null,
         activeId: null,
+        card: null,
         typing: false,
       }),
       apply(tr, value) {
@@ -150,28 +207,55 @@ export function checksPlugin(options: ChecksOptions): Plugin<ChecksState> {
         if (!patch && !tr.docChanged && !tr.selectionSet) return value;
         const next = { ...value, ...patch };
         if (tr.docChanged) {
-          return { ...next, marks: keepUnedited(next.marks, tr), ignored: keepUnedited(next.ignored, tr), typing: true };
+          const mapping = changes(tr);
+          const marks = keepUnedited(next.marks, mapping, tr.doc);
+          return {
+            ...next,
+            marks,
+            ignored: keepUnedited(next.ignored, mapping, tr.doc),
+            // A change elsewhere, from another device for example, leaves the card open.
+            card: cardAt({ ...next, marks }, tr.selection),
+            // A comment or bold on the word is not typing.
+            typing: next.typing || mapping.maps.some((map) => map !== StepMap.empty),
+          };
         }
         if (!tr.selectionSet) return next;
+        if (patch) return { ...next, typing: false };
         const { selection } = tr;
-        const activeId = patch || !selection.empty ? next.activeId : idAt(value, selection.from);
-        return value.typing || patch || activeId !== value.activeId ? { ...next, activeId, typing: false } : value;
+        // Without the panel nothing lights up as the caret passes.
+        const activeId = value.panel && selection.empty ? idAt(value.marks, selection.from) : value.activeId;
+        const card = cardAt(value, selection);
+        const same = !value.typing && activeId === value.activeId && card === value.card;
+        return same ? value : { ...next, activeId, card, typing: false };
       },
     },
     props: {
       decorations(state) {
         const value = key.getState(state)!;
-        const shown = value.marks.remove(beingTyped(state, value));
-        const active = value.activeId === null ? [] : marksFor(value, value.activeId);
-        return shown.add(
+        const chosen = value.card?.id ?? (value.panel ? value.activeId : null);
+        const active = chosen === null ? [] : marksFor(value, chosen);
+        return underlined(state, value).add(
           state.doc,
           active.map(({ from, to }) => Decoration.inline(from, to, { class: "check-active" })),
         );
       },
+      handleDOMEvents: {
+        // The page can scroll between press and release, and the release is then on another word.
+        mousedown(_view, event) {
+          pressedWord = (event.target as Element).closest(".check") !== null;
+          return false;
+        },
+      },
       handleClick(view, position) {
         const value = key.getState(view.state)!;
-        const activeId = idAt(value, position);
-        if (activeId !== value.activeId) set(view, { activeId });
+        const id = idAt(value.marks, position);
+        if (value.panel) {
+          if (id !== value.activeId) set(view, { activeId: id });
+          return false;
+        }
+        // The space after a word at the end of a line has the word's position too.
+        const card = value.cards && view.editable && pressedWord && id ? { id, focus: false } : null;
+        if (card || value.card) set(view, { card });
         return false;
       },
     },
@@ -182,35 +266,57 @@ export function checksPlugin(options: ChecksOptions): Plugin<ChecksState> {
 /** Runs the checks after a pause and puts the answers into the plugin's state. */
 class Checker {
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private rest: ReturnType<typeof setTimeout> | undefined;
   private run = 0;
+  private failedAt = -Infinity;
 
   constructor(private view: EditorView) {
-    if (key.getState(view.state)!.enabled) this.schedule(0);
+    const value = key.getState(view.state)!;
+    if (isOn(value)) this.start(value);
   }
 
   update(view: EditorView, before: EditorState) {
     const value = key.getState(view.state)!;
     const old = key.getState(before);
-    if (!value.enabled) {
-      if (old?.enabled) this.stop();
+    if (!isOn(value)) {
+      if (old && isOn(old)) this.stop();
       return;
     }
-    const asked =
-      !old?.enabled ||
-      value.dictionary !== old.dictionary ||
-      value.ignoredRules !== old.ignoredRules ||
-      (old.status === "failed" && value.status === "checking");
-    if (asked) this.schedule(0);
-    else if (view.state.doc !== before.doc) this.schedule(PAUSE);
+    if (!old || !isOn(old)) return this.start(value);
+    const asked = (value.panel && !old.panel) || (old.status === "failed" && value.status === "checking");
+    if (asked) this.failedAt = -Infinity;
+    if (asked || value.dictionary !== old.dictionary || value.ignoredRules !== old.ignoredRules) this.schedule(0);
+    else if (view.state.doc !== before.doc) {
+      this.schedule(PAUSE);
+      this.waitForRest();
+    }
   }
 
   destroy() {
+    clearTimeout(this.rest);
     this.stop();
   }
 
   private stop() {
     clearTimeout(this.timer);
     this.run++;
+  }
+
+  /** The panel was asked for. Underlining was not, so it waits until opening the chapter is done. */
+  private start({ panel }: ChecksState) {
+    if (panel) return this.schedule(0);
+    if (typeof requestIdleCallback !== "function") return this.schedule(SETTLE);
+    this.stop();
+    const { run } = this;
+    requestIdleCallback(() => void (run === this.run && this.check(run)));
+  }
+
+  private waitForRest() {
+    clearTimeout(this.rest);
+    this.rest = setTimeout(() => {
+      if (this.view.composing) this.waitForRest();
+      else if (key.getState(this.view.state)!.typing) set(this.view, { typing: false });
+    }, REST);
   }
 
   private schedule(wait: number) {
@@ -224,22 +330,28 @@ class Checker {
     if (this.view.composing) return this.schedule(PAUSE);
     const blocks = readBlocks(this.view.state.doc);
     const texts = blocks.map((block) => block.text);
-    let { status } = key.getState(this.view.state)!;
-    if (status !== "failed") {
-      if (status !== "ready") this.show(blocks, isHarperLoaded() ? "checking" : "loading");
-      status = await loadHarper(texts).then(() => "ready" as const, () => "failed" as const);
-      // The text or the preferences moved on while we waited. A later run is on its way.
-      if (run !== this.run) return;
-    }
-    this.show(blocks, status);
+    const { status: before, panel } = key.getState(this.view.state)!;
+    const failedLately = Date.now() - this.failedAt < RETRY;
+    if (panel && before !== "ready" && before !== "failed") this.show(blocks, isHarperLoaded() ? "checking" : "loading");
+    const loaded = !failedLately && (await loadHarper(texts).then(() => true, () => false));
+    if (!loaded && !failedLately) this.failedAt = Date.now();
+    // The text or the preferences moved on while we waited. A later run is on its way.
+    if (run !== this.run) return;
+    // Only the panel talks about an engine that stopped. A writer keeps the underlines there are.
+    if (!loaded && before === "ready" && !panel) return;
+    this.show(blocks, loaded ? "ready" : "failed");
   }
 
   private show(blocks: Block[], status: ChecksStatus) {
     const { state } = this.view;
     const value = key.getState(state)!;
     const texts = blocks.map((block) => block.text);
+    // The same finding stays the same object, so the editor and the panel see that there is nothing to draw again.
+    const known = new Map(value.marks.find().map(({ spec }) => [(spec.finding as Finding).id, spec.finding as Finding]));
     const marks = findingsFor(texts, value).flatMap((findings, index) =>
-      findings.map((finding) => {
+      findings.map((fresh) => {
+        const old = known.get(fresh.id);
+        const finding = old && old.start === fresh.start && old.message === fresh.message ? old : fresh;
         const from = blocks[index].start + finding.start;
         const to = blocks[index].start + finding.end;
         const spec = { finding, edges: edgesOf(state.doc, from, to) };
@@ -248,9 +360,13 @@ class Checker {
     );
     // Identical places are told apart by counting, so when one goes the others change id. Until the next visit, the
     // chosen and the ignored places are known by where they are.
-    const { activeId } = value;
-    const [active] = activeId === null ? [] : marksFor(value, activeId);
-    const same = active && marks.find((mark) => samePlace(mark, active));
+    const idNow = (id: string | undefined | null) => {
+      const [was] = id ? marksFor(value, id) : [];
+      const now = was && marks.find((mark) => samePlace(mark, was));
+      return now ? (now.spec.finding as Finding).id : null;
+    };
+    const { card } = value;
+    const cardId = idNow(card?.id);
     const before = value.ignored.find();
     const firstCheck = value.status === "loading" || value.status === "checking";
     const ignored = marks.filter(
@@ -258,15 +374,16 @@ class Checker {
     );
     for (const old of before) ignoredIds.delete(old.spec.finding.id);
     for (const mark of ignored) ignoredIds.add(mark.spec.finding.id);
-    const shown = marks.filter((mark) => !ignored.includes(mark));
+    const shown = marks.filter((mark) => !ignored.includes(mark) && (value.panel || !isStyle(mark.spec.finding)));
     const finished = status === "ready" || status === "failed";
     set(this.view, {
       status,
-      activeId: same ? (same.spec.finding as Finding).id : null,
+      activeId: idNow(value.activeId),
+      card: card && cardId ? { ...card, id: cardId } : null,
       found: finished && (value.found === null || !this.view.hasFocus()) ? shown.length : value.found,
       marks: DecorationSet.create(state.doc, shown),
       ignored: DecorationSet.create(state.doc, ignored),
-      readability: readability(texts.join("\n\n")),
+      readability: value.panel ? readability(texts.join("\n\n")) : value.readability,
     });
   }
 }
@@ -296,10 +413,16 @@ const edgesOf = (doc: Node, from: number, to: number) =>
     .map((neighbour) => /[\p{L}\p{M}\p{N}]/u.test(neighbour))
     .join();
 
-function keepUnedited(marks: DecorationSet, tr: Transaction): DecorationSet {
-  const { doc } = tr;
-  const moved = marks.map(changes(tr), doc);
-  const edited = moved.find().filter(({ from, to, spec }) => {
+function keepUnedited(marks: DecorationSet, mapping: Mapping, doc: Node): DecorationSet {
+  const moved = marks.map(mapping, doc);
+  // Only words that touch a change can be different. Reading them all would slow down every key in a long chapter.
+  const touched = mapping.maps.flatMap((map, index) => {
+    const later = mapping.slice(index + 1);
+    const near: Decoration[] = [];
+    map.forEach((_from, _to, from, to) => void near.push(...moved.find(later.map(from, -1), later.map(to, 1))));
+    return near;
+  });
+  const edited = touched.filter(({ from, to, spec }) => {
     const { excerpt } = spec.finding as Finding;
     return textOf(doc, from, to) !== excerpt || edgesOf(doc, from, to) !== spec.edges;
   });
@@ -314,8 +437,18 @@ function beingTyped({ selection }: EditorState, { typing, marks }: ChecksState):
     .filter(({ from, to, spec }) => from < caret && caret <= to && (spec.finding as Finding).kind !== "long_sentence");
 }
 
+/** What the text shows as underlined. While writing, underlines appear when they are all there, or not at all. */
+const underlined = (state: EditorState, value: ChecksState): DecorationSet =>
+  value.panel || value.status === "ready" ? value.marks.remove(beingTyped(state, value)) : DecorationSet.empty;
+
+/** The card closes when its word is edited or the caret leaves it. */
+function cardAt(value: ChecksState, { from, to }: Selection): ChecksState["card"] {
+  const [word] = value.card ? marksFor(value, value.card.id) : [];
+  return word && word.from <= from && to <= word.to ? value.card : null;
+}
+
 /** The finding at a position, or the shortest where a word sits inside a long sentence. */
-function idAt({ marks }: ChecksState, position: number): string | null {
+function idAt(marks: DecorationSet, position: number): string | null {
   const [mark] = marks.find(position, position).sort((a, b) => a.to - a.from - (b.to - b.from));
   return mark ? (mark.spec.finding as Finding).id : null;
 }
