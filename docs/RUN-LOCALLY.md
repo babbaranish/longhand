@@ -27,12 +27,13 @@ Type or paste each command into a terminal and press Enter. On Windows, use **Po
 For way 1:
 
 - **Docker.** On Windows and Mac, install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and open it once. On Linux, install version 28 or newer of [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin.
+- **On Windows, if Docker Desktop does not start or asks for WSL:** right-click Start, open Terminal (Admin), run `wsl --install`, then `wsl --update`, and restart the computer. If it mentions virtualization, follow [Docker's steps](https://docs.docker.com/desktop/troubleshoot-and-support/troubleshoot/topics/#virtualization). You need at least 8 GB of memory.
 - About 8 GB of free disk space. The first start downloads a good part of that.
 
 For both ways:
 
 - **A browser:** Chrome, Edge or Firefox. Safari does not open `longhand.localhost`. To use Safari, follow [Use it on your phone](#use-it-on-your-phone), which gives you an address that works in every browser.
-- **Something that can hold a passkey.** Windows Hello, Touch ID, a phone, a security key or a password manager that supports passkeys. On Linux you usually need one of the last three.
+- **Something that can hold a passkey.** On Windows, set up Windows Hello first (Settings, Accounts, Sign-in options). On a Mac, use Touch ID. On Linux, use Chrome signed in to a Google account, or a security key with a PIN. Firefox on Linux only works with a security key. Some password managers, such as Bitwarden, refuse `http://longhand.localhost`. If yours shows an error, turn it off for this address and try again.
 - **Git**, if you want easy updates: [git-scm.com](https://git-scm.com/downloads).
 
 ## Get the code
@@ -44,7 +45,7 @@ git clone https://github.com/babbaranish/longhand
 cd longhand
 ```
 
-Without Git: open https://github.com/babbaranish/longhand, choose **Code**, then **Download ZIP**. Unpack it, and go to the unpacked folder with `cd`.
+Without Git: open https://github.com/babbaranish/longhand, choose **Code**, then **Download ZIP**, and unpack it. Open the folder that contains the file `compose.yml`. On Windows this is often a `longhand-main` folder inside another one. Right-click an empty spot in it and choose **Open in Terminal**. If Docker says `no configuration file provided`, you are in the wrong folder.
 
 Run every other command in this guide in that folder.
 
@@ -84,11 +85,11 @@ docker compose stop
 docker compose start
 ```
 
-If you do not stop Longhand yourself, it starts again whenever Docker starts. Your writing is kept either way.
+If you do not stop Longhand yourself, it starts again whenever Docker starts. On Windows and Mac, Docker Desktop does not open by itself after a restart: open it, or turn on "Start Docker Desktop when you sign in to your computer" in its settings. Your writing is kept either way.
 
 ### Update
 
-Make a [backup](#back-up-with-docker) first. Then get the new code with `git pull`, or download the ZIP again and unpack it over the old folder. Then:
+Make a [backup](#back-up-with-docker) first. Then get the new code with `git pull`. Without Git, download the ZIP again, unpack it to a new folder, copy your `.env` file there if you made one, and go to the new folder with `cd`. Your writing is not in the folder, so it is kept. Then:
 
 ```
 docker compose pull db
@@ -131,10 +132,13 @@ Use this on a new computer, or to go back to an earlier day. Your current writin
    ```
    docker compose cp longhand-images.tar.gz app:/tmp/longhand-images.tar.gz
    docker compose exec app tar -xzf /tmp/longhand-images.tar.gz -C /data
+   docker compose exec --user root app rm /tmp/longhand-images.tar.gz
    docker compose stop app
    ```
 
-4. Put the text back:
+   On a Mac or Linux, if `tar` says `Permission denied`, run `chmod 644 longhand-images.tar.gz` and repeat this step.
+
+4. Put the text back. If you restored before and `longhand_before` still exists, remove it first with the last command in this section. If a command shows an error, stop there and do not go on to the next one.
 
    ```
    docker compose cp longhand.dump db:/tmp/longhand.dump
@@ -445,18 +449,19 @@ With Docker, `docker compose ps -a` shows what is running, and `docker compose l
 
 | What you see | What to do |
 |---|---|
-| `Cannot connect to the Docker daemon` or `error during connect` | Docker is not running. Open Docker Desktop and wait until it says it is running. On Linux: `sudo systemctl start docker`. |
-| `permission denied while trying to connect to the Docker daemon socket` (Linux) | Put `sudo` in front of the command, or add yourself to the `docker` group as Docker's guide explains. |
-| `Bind for 127.0.0.1:3210 failed: port is already allocated` or `address already in use` | Another program uses the port. Stop it, or [change the port](#change-the-port). |
+| `failed to connect to the docker API`, `Cannot connect to the Docker daemon` or `error during connect` | Docker is not running. Open Docker Desktop and wait until it says it is running. On Linux: `sudo systemctl start docker`. |
+| `permission denied while trying to connect to the docker API` or `to the Docker daemon socket` (Linux) | Put `sudo` in front of the command. Or run `sudo usermod -aG docker $USER` once and restart the computer. This gives your account full control of the computer through Docker. |
+| `Ports are not available`, `port is already allocated` or `address already in use` | Another program uses the port, or Windows has reserved it. Stop that program, or [change the port](#change-the-port). |
 | `Something is already running on port 3210` (Mac without Docker) | Longhand is already running in another window, or with Docker. Stop that one first. |
 | `Open Longhand at its own address.` | You opened `localhost`, `127.0.0.1` or an old address. Use the address you chose. The logs also show `http://localhost:3210`: ignore that. |
 | The browser cannot find `longhand.localhost` | You are probably using Safari. Use Chrome, Edge or Firefox, or the [Tailscale address](#use-it-on-your-phone). |
 | The page does not load right after starting | Wait ten seconds and try again. Then look at `docker compose ps -a`. |
 | `service "setup" didn't complete successfully` | Run `docker compose logs setup`. If the disk is full, make room and run `docker compose up -d` again. |
-| `That setup code is not right. Check it and try again.` | Copy only the part after `=`, without spaces. |
+| `That setup code is not right.` | Copy the whole line that the command printed, or only the part after `=`. |
 | `Setup took too long. Enter the setup code again.` | Type the code again and finish the passkey step within a few minutes. |
 | `Longhand is already set up. Sign in with your passkey.` | The account exists. If you lost the passkey, choose **Use a recovery code instead** on the sign-in page. |
 | The browser offers no passkey when you sign in | You are at another address or in another browser than the one you created it in. Use that one, or a recovery code. |
+| You lost your passkey and your recovery codes | Longhand has no way back in without one of them. Your writing is still in its database, so do not delete anything, and [ask for help](https://github.com/babbaranish/longhand/issues). |
 | `PDF export could not start Chromium safely on this computer.` | Your system does not let Chromium build its safety sandbox. Some Linux systems block this. Export to Word and make the PDF there. Longhand never turns the sandbox off. |
 | `PDF export needs Google Chrome installed on this computer.` | Install Google Chrome, then try again. |
 | `Postgres is not answering.` (Mac without Docker) | Run `brew services start postgresql@17`. |

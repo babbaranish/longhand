@@ -2,7 +2,7 @@ import {
   addAuthenticator, createAccount, expect, hasAccount, loadAccount, SIGNED_OUT, signedInState, signIn, takeRecoveryCode, test,
 } from "./fixtures";
 import { resetDatabase } from "./reset";
-import { ORIGIN, SCREENS_DIR } from "./env";
+import { ORIGIN, SCREENS_DIR, SETUP_CODE } from "./env";
 
 const REFUSED = /Failed to load resource.* 401 /;
 
@@ -28,9 +28,12 @@ test("setting up makes one passkey, shows the codes once and lands on an empty s
   await page.getByLabel("Your name").fill("Test Writer");
   await page.getByLabel("Setup code").fill("not-the-right-setup-code");
   await page.getByRole("button", { name: "Create my passkey" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "That setup code is not right" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "That setup code is not right. Paste only the part after SETUP_CODE=, without spaces." })).toBeVisible();
 
-  const codes = await createAccount(page);
+  await expect(page.getByLabel("Setup code")).not.toHaveAttribute("type", "password");
+
+  // The whole line from the settings file works too.
+  const codes = await createAccount(page, `SETUP_CODE=${SETUP_CODE}`);
   expect(codes).toHaveLength(10);
   expect(new Set(codes).size).toBe(10);
   for (const code of codes) expect(code).toMatch(/^[0-9a-hjkmnp-tv-z]{4}(-[0-9a-hjkmnp-tv-z]{4}){3}$/);
@@ -133,7 +136,8 @@ test("a recovery code signs in once, ends every other session and never works ag
   await page.getByRole("link", { name: "Use a recovery code instead" }).click();
   await page.getByLabel("Recovery code").fill(code.toUpperCase().replaceAll("-", " "));
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL("/settings");
+  await expect(page).toHaveURL("/settings#security");
+  await expect(page.getByRole("heading", { name: "Security" })).toBeFocused();
   // The session the other tests share ended too, so they need a new one whatever happens next.
   await signedInState(browser);
   await before.reload();

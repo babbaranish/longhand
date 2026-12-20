@@ -34,7 +34,7 @@ export function PageFrame({
         </ul>
       </nav>
       <main className="w-full max-w-[40rem] pb-24">
-        <Link href={backHref} className="text-sm text-ink-soft hover:text-ink">
+        <Link href={backHref} className="inline-flex items-center text-sm text-ink-soft hover:text-ink max-md:min-h-11">
           {backLabel}
         </Link>
         <h1 className="mt-8 font-serif text-3xl">{title}</h1>

@@ -44,6 +44,7 @@ export function SecuritySection() {
   const [onlyCopies, setOnlyCopies] = useState<OnlyCopies | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [elsewhere, setElsewhere] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  const [removing, setRemoving] = useState<{ passkey: PasskeyInfo; row: HTMLElement | null } | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   // Set when the add form closes, so focus returns to the button that opened it.
   const returnToAdd = useRef(false);
@@ -51,6 +52,11 @@ export function SecuritySection() {
   const [copiesOffer, setCopiesOffer] = useState<{ downloaded: boolean } | null>(null);
   // Kept across the only-copies step, so confirming one offer does not drop the other.
   const copiesConsent = useRef(false);
+
+  // A recovery sign-in lands here with #security, so the heading takes focus for keyboard and screen reader users.
+  useEffect(() => {
+    if (window.location.hash === "#security") document.getElementById("security-title")?.focus();
+  }, []);
 
   useEffect(() => {
     listPasskeys()
@@ -108,6 +114,12 @@ export function SecuritySection() {
     } catch (caught) {
       setError(errorMessage(caught, "Could not remove that passkey. Try again."));
     }
+  }
+
+  function confirmRemove() {
+    const target = removing;
+    setRemoving(null);
+    if (target) void remove(target.passkey, target.row);
   }
 
   async function signOutElsewhere() {
@@ -222,7 +234,7 @@ export function SecuritySection() {
                   size="sm"
                   disabled={onlyPasskey}
                   aria-label={`Remove the passkey ${passkey.name || "Unnamed passkey"}`}
-                  onClick={(event) => void remove(passkey, event.currentTarget.closest("li"))}
+                  onClick={(event) => setRemoving({ passkey, row: event.currentTarget.closest("li") })}
                 >
                   Remove
                 </Button>
@@ -272,7 +284,9 @@ export function SecuritySection() {
 
       <div className="grid items-start gap-3">
         <h3 className="text-sm font-medium">Recovery codes</h3>
-        <p className="text-sm text-ink-soft">Use a recovery code to sign in if you lose every passkey.</p>
+        <p className="text-sm text-ink-soft">
+          Use a recovery code to sign in if you lose every passkey. If you did not save your codes, make new ones now.
+        </p>
         <div>
           <Button variant="quiet" onClick={() => setCodesOpen(true)}>
             Make new recovery codes
@@ -359,6 +373,27 @@ export function SecuritySection() {
       )}
 
       <RecoveryCodesDialog open={codesOpen} onClose={() => setCodesOpen(false)} />
+
+      <Dialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title="Remove this passkey?"
+        footer={
+          <>
+            <Button variant="quiet" onClick={() => setRemoving(null)}>
+              Keep it
+            </Button>
+            <Button variant="danger" onClick={confirmRemove}>
+              Remove passkey
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-soft">
+          You will no longer be able to sign in with “{removing?.passkey.name || "Unnamed passkey"}”. Your other devices
+          will be signed out. Make sure you can still use another passkey.
+        </p>
+      </Dialog>
 
       <Dialog
         open={unsaved !== null}

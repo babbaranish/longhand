@@ -9,3 +9,8 @@ export function trimToasts<T extends { action?: unknown }>(list: T[]): T[] {
   }
   return next;
 }
+
+/** Tells the toasts that were shown before and no longer are, whether answered, dismissed or dropped. */
+export function closeGone<T extends { onClose?: () => void }>(before: T[], now: T[]): void {
+  for (const item of before) if (!now.includes(item)) item.onClose?.();
+}

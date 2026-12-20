@@ -34,6 +34,7 @@
   --check-grammar: light-dark(#2f5f9e, #8fb4e6);
   --check-style: light-dark(#7a5a10, #d9b65c);
   --shadow: light-dark(rgb(23 33 47 / 0.16), rgb(0 0 0 / 0.45));
+  --scrim: light-dark(rgb(23 33 47 / 0.4), rgb(0 0 0 / 0.55));
 
   /* Bookcloth */
   --cloth-bottle: light-dark(#2b5a48, #3f7a64);

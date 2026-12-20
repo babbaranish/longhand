@@ -224,7 +224,7 @@ export function CharactersPanel({
 
   return (
     <div className="flex flex-col gap-4 p-4">
-      <h2 id={HEADING_ID} tabIndex={-1} className="font-serif text-lg text-ink focus:outline-none">
+      <h2 id={HEADING_ID} tabIndex={-1} className="sr-only">
         Characters
       </h2>
       <Button variant="primary" size="sm" className="self-start" busy={adding} disabled={list.loading || list.error !== null} onClick={() => void add()}>

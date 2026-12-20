@@ -117,7 +117,7 @@ const longhand = () =>
         { method: "POST", body: z.object({ name: z.string().trim().min(1).max(80), code: z.string().max(200) }) },
         async (ctx) => {
           if ((await ctx.context.adapter.count({ model: "passkey" })) > 0) throw alreadySetUp();
-          if (!matchesSetupCode(ctx.body.code)) throw refuse("UNAUTHORIZED", "That setup code is not right. Check it and try again.");
+          if (!matchesSetupCode(ctx.body.code)) throw refuse("UNAUTHORIZED", "That setup code is not right. Paste only the part after SETUP_CODE=, without spaces.");
           return ctx.json({ token: issueSetupToken(ctx.body.name) });
         },
       ),

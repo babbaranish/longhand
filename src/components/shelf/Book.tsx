@@ -69,7 +69,7 @@ export function Book({
           {text}
         </span>
       </button>
-      {gap > 0 && <span className={styles.gap} />}
+      {gap > 0 && <span className={styles.gap} title={progressOfTarget(wordCount, targetWords)} />}
       {children}
     </li>
   );

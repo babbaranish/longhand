@@ -25,7 +25,7 @@ export function Dialog({
       aria-labelledby={titleId}
       onClose={onClose}
       onClick={onClick}
-      className="m-auto max-h-[85dvh] w-full max-w-[30rem] overflow-y-auto rounded-md border border-line bg-raised p-0 text-ink shadow-float backdrop:bg-ink/40 transition-[translate,opacity] duration-150 ease-out starting:translate-y-2 starting:opacity-0 max-md:mt-auto max-md:mb-0 max-md:max-w-none max-md:rounded-b-none"
+      className="m-auto max-h-[85dvh] w-full max-w-[30rem] overflow-y-auto rounded-md border border-line bg-raised p-0 text-ink shadow-float backdrop:bg-(--scrim) transition-[translate,opacity] duration-150 ease-out starting:translate-y-2 starting:opacity-0 max-md:mt-auto max-md:mb-0 max-md:max-w-none max-md:rounded-b-none"
     >
       <div className="grid gap-4 p-5">
         <h2 id={titleId} className="text-base font-semibold">

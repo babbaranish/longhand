@@ -21,7 +21,7 @@ export function PrintedPages({ form }: { form: DraftForm }) {
         <CopyConflict form={form} name="frontMatter.copyright" />
       <div>
         <Button
-          variant="quiet"
+          variant="outline"
           size="sm"
           disabled={!author}
           onClick={() =>

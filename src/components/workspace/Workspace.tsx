@@ -12,7 +12,7 @@ import { Button, Sheet, useToast } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { api, ApiError } from "@/lib/api";
 import { closeCard, openCard, updateChecks } from "@/lib/checks/extension";
-import { startComment } from "@/lib/comments/extension";
+import { selectCommentAtCaret, startComment } from "@/lib/comments/extension";
 import { hasUnsavedLocalText, syncLeftovers } from "@/lib/manuscript/local";
 import { outline, spokenName, type Place } from "@/lib/outline";
 import type { NodeKind, Preferences, Project, Section, ShortcutAction, ToolPanel as Tool, TreeNode } from "@/lib/types";
@@ -430,8 +430,10 @@ function Desk({ project, tree: sentTree, preferences: sentPreferences, asked }: 
     },
     comment: () => {
       const inText = document.activeElement?.closest(".manuscript");
-      // With nothing selected, the panel says how to add one.
-      if (!inText || !editor || !startComment(editor)) openTool("comments");
+      if (inText && editor && startComment(editor)) return;
+      // With nothing selected, the panel shows the comment the caret is in, or says how to add one.
+      if (inText && editor) selectCommentAtCaret(editor);
+      openTool("comments");
     },
     checkWord: () => {
       if (editor && !openCard(editor)) toast("There is no underlined word at the cursor.");

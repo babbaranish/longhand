@@ -86,7 +86,7 @@ export function NewBookDialog({
           </Field>
         </div>
         <fieldset>
-          <legend className="text-sm font-medium">Cloth</legend>
+          <legend className="text-sm font-medium">Cloth colour</legend>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             {CLOTHS.map((name) => (
               <input

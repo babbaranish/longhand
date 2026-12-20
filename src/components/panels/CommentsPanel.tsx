@@ -10,7 +10,6 @@ import {
 import { display } from "@/lib/editor/shortcuts";
 import { sessions } from "@/lib/manuscript/browser";
 
-const UNDO_TIME = 60_000;
 const touch = () => matchMedia("(pointer: coarse)").matches;
 
 interface Props {
@@ -30,6 +29,8 @@ function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: 
   const toast = useToast();
   const panel = useRef<HTMLDivElement>(null);
   const here = useRef(false);
+  const [said, setSaid] = useState({ text: "", count: 0 });
+  const say = (text: string) => setSaid(({ count }) => ({ text, count: count + 1 }));
   const { draft, activeId, editable, open, resolved } = useEditorState({
     editor,
     selector: ({ editor: { state, options } }) => {
@@ -84,20 +85,21 @@ function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: 
     const putBack = deleteComment(editor, id);
     // Keeps the chapter's document for as long as the message can be answered, also when another chapter is opened.
     const leave = sessions().open(nodeId, () => {});
-    setTimeout(leave, UNDO_TIME);
-    toast("Deleted the comment", { action: { label: "Undo", run: putBack } });
+    toast("Deleted the comment", { action: { label: "Undo", run: putBack }, onClose: leave });
   }
 
   const rows = (comments: ListedComment[]) =>
     comments.map((comment) => (
       <Row
         key={comment.id} editor={editor} comment={comment} active={comment.id === activeId} editable={editable}
-        onDelete={remove} passFocus={passFocus}
+        onDelete={remove} passFocus={passFocus} say={say}
       />
     ));
 
   return (
-    <div ref={panel} tabIndex={-1} className="flex flex-col gap-4 outline-none">
+    <div ref={panel} role="group" aria-label="Comments" tabIndex={-1} className="flex flex-col gap-4 rounded-sm">
+      {/* A new element each time, or the same words twice in a row would be read out once. */}
+      <p role="status" className="sr-only"><span key={said.count}>{said.text}</span></p>
       {!editable && <p role="status" className="text-sm text-ink-soft">This chapter can’t be changed right now, and neither can its comments.</p>}
       {draft && (
         <div className="flex flex-col gap-2">
@@ -105,7 +107,7 @@ function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: 
           <CommentBox
             key={draft.id} label="New comment" text={draft.text} editable={editable}
             onText={(text) => setDraftText(editor, text)}
-            onSave={() => { finishDraft(editor); backToText(); }}
+            onSave={() => { if (finishDraft(editor)) say("Comment saved"); backToText(); }}
             onCancel={() => { cancelDraft(editor); backToText(); }}
           />
         </div>
@@ -127,19 +129,20 @@ function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: 
 }
 
 const Quote = ({ text }: { text: string }) => (
-  <span className="line-clamp-3 border-l-2 border-(--comment-line) pl-2 font-serif text-sm text-ink-soft wrap-anywhere">{text}</span>
+  <span className="line-clamp-3 underline decoration-(--comment-line) decoration-2 underline-offset-4 font-serif text-sm text-ink-soft wrap-anywhere">{text}</span>
 );
 
 const when = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
-function Row({ editor, comment, active, editable, onDelete, passFocus }: {
+function Row({ editor, comment, active, editable, onDelete, passFocus, say }: {
   editor: TiptapEditor;
   comment: ListedComment;
   active: boolean;
   editable: boolean;
   onDelete(id: string): void;
   passFocus(event: MouseEvent): void;
+  say(text: string): void;
 }) {
   const row = useRef<HTMLLIElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -158,7 +161,9 @@ function Row({ editor, comment, active, editable, onDelete, passFocus }: {
   }
   function resolve(event: MouseEvent, at: string | null) {
     passFocus(event);
-    if (doc) updateComment(doc, id, { resolvedAt: at });
+    if (!doc) return;
+    updateComment(doc, id, { resolvedAt: at });
+    say(at ? "Comment resolved" : "Comment reopened");
   }
   function remove(event: MouseEvent) {
     passFocus(event);
@@ -194,7 +199,11 @@ function Row({ editor, comment, active, editable, onDelete, passFocus }: {
       {editing ? (
         <CommentBox
           label="Edit comment" text={text} editable={editable} keep
-          onSave={(next) => { if (doc) updateComment(doc, id, { text: next }); stopEditing(); }}
+          onSave={(next) => {
+            if (doc) updateComment(doc, id, { text: next });
+            say("Comment saved");
+            stopEditing();
+          }}
           onCancel={stopEditing}
         />
       ) : (

@@ -173,6 +173,7 @@ export function SearchPanel({ projectId, editor, activeNodeId, onOpenNode, onRep
   }
 
   let results: ReactNode;
+  let hits: ReactNode = null;
   if (scope === "chapter") {
     results = !editor ? (
       <Note>Open a chapter to search it.</Note>
@@ -199,7 +200,8 @@ export function SearchPanel({ projectId, editor, activeNodeId, onOpenNode, onRep
   } else if (current.hits.length === 0) {
     results = <Note>{nothing}</Note>;
   } else {
-    results = <BookResults hits={current.hits} unchecked={unchecked} onToggle={toggleChapter} onChoose={chooseHit} />;
+    results = <Note>{status}</Note>;
+    hits = <BookResults hits={current.hits} unchecked={unchecked} onToggle={toggleChapter} onChoose={chooseHit} />;
   }
 
   function chooseHit(nodeId: string) {
@@ -232,6 +234,8 @@ export function SearchPanel({ projectId, editor, activeNodeId, onOpenNode, onRep
         <Field label="Find">
           <Input type="search" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} onKeyDown={onFindKey} />
         </Field>
+        {/* Right under the field: on a phone the rest is below the edge of the drawer. */}
+        {results}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Switch checked={matchCase} onChange={setMatchCase} label="Match case" />
           <Switch checked={wholeWord} onChange={setWholeWord} label="Whole words" />
@@ -264,7 +268,7 @@ export function SearchPanel({ projectId, editor, activeNodeId, onOpenNode, onRep
         </div>
       )}
 
-      <div className="border-t border-line pt-4">{results}</div>
+      {hits && <div className="border-t border-line pt-4">{hits}</div>}
 
       <Dialog
         open={confirming}

@@ -62,7 +62,7 @@ export function ExportRows({ projectId }: { projectId: string }) {
               <span className="text-sm text-ink-soft">{row.note}</span>
             </div>
             <Button
-              variant="quiet"
+              variant="outline"
               size="sm"
               busy={busy === row.format}
               disabled={busy !== null && busy !== row.format}

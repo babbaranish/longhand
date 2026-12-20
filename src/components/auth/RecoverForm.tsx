@@ -18,7 +18,7 @@ export function RecoverForm() {
     setError(undefined);
     try {
       await signInWithRecoveryCode(code);
-      router.replace("/settings");
+      router.replace("/settings#security");
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);

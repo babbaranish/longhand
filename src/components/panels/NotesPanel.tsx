@@ -97,7 +97,7 @@ function QuickNote({
         <Button variant="primary" size="sm" busy={saving} disabled={disabled || !text.trim()} onClick={() => void add()}>
           Add note
         </Button>
-        <span className="text-sm text-ink-soft">Cmd or Ctrl+Enter also adds it</span>
+        <span className="text-sm text-ink-soft pointer-coarse:hidden">Cmd or Ctrl+Enter also adds it</span>
       </div>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </div>
@@ -264,7 +264,7 @@ export function NotesPanel({
 
   return (
     <div className="flex flex-col gap-5 p-4">
-      <h2 id={HEADING_ID} tabIndex={-1} className="font-serif text-lg text-ink focus:outline-none">
+      <h2 id={HEADING_ID} tabIndex={-1} className="sr-only">
         Notes
       </h2>
       <QuickNote

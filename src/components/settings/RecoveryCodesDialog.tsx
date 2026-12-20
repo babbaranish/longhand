@@ -23,6 +23,11 @@ export function RecoveryCodesDialog({ open, onClose }: { open: boolean; onClose:
     else if (!open && dialog.open) dialog.close();
   }, [open]);
 
+  // Chrome can close a dialog on a second Escape even after cancel was prevented, so the browser is told not to.
+  useEffect(() => {
+    ref.current?.setAttribute("closedby", codes ? "none" : "closerequest");
+  }, [codes]);
+
   async function make() {
     setBusy(true);
     setError(null);
@@ -50,11 +55,12 @@ export function RecoveryCodesDialog({ open, onClose }: { open: boolean; onClose:
       onCancel={(event) => {
         if (codes) event.preventDefault();
       }}
-      onClose={close}
+      // Browsers without closedby can still close it, so a dialog that closes while codes show is reopened.
+      onClose={() => (codes ? ref.current?.showModal() : close())}
       onClick={(event) => {
         if (event.target === event.currentTarget && !codes) onClose();
       }}
-      className="m-auto max-h-[85dvh] w-full max-w-[30rem] overflow-y-auto rounded-md border border-line bg-raised p-0 text-ink shadow-float backdrop:bg-ink/40"
+      className="m-auto max-h-[85dvh] w-full max-w-[30rem] overflow-y-auto rounded-md border border-line bg-raised p-0 text-ink shadow-float backdrop:bg-(--scrim)"
     >
       <div className="grid gap-4 p-5">
         <h2 id={titleId} className="text-base font-semibold">

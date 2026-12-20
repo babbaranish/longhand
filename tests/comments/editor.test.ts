@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { readComments } from "@/lib/comments/comments";
 import {
-  cancelDraft, canComment, commentsState, CommentTools, deleteComment, finishDraft, leaveComments, setDraftText, startComment,
+  cancelDraft, canComment, commentsState, CommentTools, deleteComment, finishDraft, leaveComments, setDraftText,
+  selectCommentAtCaret, startComment,
 } from "@/lib/comments/extension";
 import { SearchHighlight } from "@/lib/editor/search-highlight";
 import { YJS_FIELD } from "@/lib/types";
@@ -271,5 +272,28 @@ describe("typing", () => {
     expect(marked()).toEqual({ [id]: "ferry" });
     editor.view.dispatch(editor.state.tr.insertText("r", 7));
     expect(marked()).toEqual({ [id]: "ferrry" });
+  });
+});
+
+describe("asking for the comment at the caret", () => {
+  it("makes it the active one, the shortest where they overlap", async () => {
+    const long = await comment(1, 16, "Long");
+    const short = await comment(5, 10, "Short");
+    select(editor, 7);
+    expect(selectCommentAtCaret(editor)).toBe(true);
+    expect(commentsState(editor.state)?.activeId).toBe(short);
+    select(editor, 13);
+    expect(selectCommentAtCaret(editor)).toBe(true);
+    expect(commentsState(editor.state)?.activeId).toBe(long);
+  });
+
+  it("finds none outside commented words, or while words are selected", async () => {
+    await comment(5, 10, "Which one?");
+    leaveComments(editor);
+    select(editor, 20);
+    expect(selectCommentAtCaret(editor)).toBe(false);
+    select(editor, 6, 8);
+    expect(selectCommentAtCaret(editor)).toBe(false);
+    expect(commentsState(editor.state)?.activeId).toBeNull();
   });
 });

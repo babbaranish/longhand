@@ -3,7 +3,7 @@
 import type { ComponentProps } from "react";
 import { cx } from "./cx";
 
-type Variant = "primary" | "quiet" | "danger";
+type Variant = "primary" | "quiet" | "outline" | "danger";
 type Size = "md" | "sm";
 
 type ButtonProps = ComponentProps<"button"> & { variant?: Variant; size?: Size; busy?: boolean };
@@ -15,6 +15,7 @@ const base =
 const variants: Record<Variant, string> = {
   primary: "bg-green text-green-ink hover:bg-green/90",
   quiet: "text-ink hover:bg-ink/8 active:bg-ink/12",
+  outline: "border-line-strong! text-ink hover:bg-ink/8 active:bg-ink/12",
   danger: "text-danger hover:bg-danger-wash",
 };
 

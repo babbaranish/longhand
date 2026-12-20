@@ -187,7 +187,6 @@ export function acceptSuggestion(editor: Editor, finding: Finding, suggestion: s
 }
 
 export function checksPlugin(options: ChecksOptions): Plugin<ChecksState> {
-  let pressedWord = false;
   return new Plugin<ChecksState>({
     key,
     state: {
@@ -239,14 +238,7 @@ export function checksPlugin(options: ChecksOptions): Plugin<ChecksState> {
           active.map(({ from, to }) => Decoration.inline(from, to, { class: "check-active" })),
         );
       },
-      handleDOMEvents: {
-        // The page can scroll between press and release, and the release is then on another word.
-        mousedown(_view, event) {
-          pressedWord = (event.target as Element).closest(".check") !== null;
-          return false;
-        },
-      },
-      handleClick(view, position) {
+      handleClick(view, position, event) {
         const value = key.getState(view.state)!;
         const id = idAt(value.marks, position);
         if (value.panel) {
@@ -254,7 +246,8 @@ export function checksPlugin(options: ChecksOptions): Plugin<ChecksState> {
           return false;
         }
         // The space after a word at the end of a line has the word's position too.
-        const card = value.cards && view.editable && pressedWord && id ? { id, focus: false } : null;
+        const onWord = (event.target as Element).closest(".check");
+        const card = value.cards && view.editable && onWord && id ? { id, focus: false } : null;
         if (card || value.card) set(view, { card });
         return false;
       },
@@ -355,7 +348,9 @@ class Checker {
         const from = blocks[index].start + finding.start;
         const to = blocks[index].start + finding.end;
         const spec = { finding, edges: edgesOf(state.doc, from, to) };
-        return Decoration.inline(from, to, { class: `check check-${finding.kind}` }, spec);
+        const { kind } = finding;
+        const wrong = kind === "spelling" || kind === "grammar";
+        return Decoration.inline(from, to, { class: `check check-${kind}`, ...(wrong && { "aria-invalid": kind }) }, spec);
       }),
     );
     // Identical places are told apart by counting, so when one goes the others change id. Until the next visit, the

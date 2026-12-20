@@ -125,7 +125,7 @@ test("text left by a crash and a newer value from another browser are both shown
 
 test("images are never kept by the browser", async ({ page, api }) => {
   const { id } = await api.createBook("Cover");
-  await page.goto(`/projects/${id}/details`);
+  await page.goto(`/projects/${id}/details`, { waitUntil: "networkidle" });
   const [response] = await Promise.all([
     page.waitForResponse((each) => /\/api\/assets\/[0-9a-f-]{36}/.test(each.url())),
     page.locator("input[type=file]").first().setInputFiles({

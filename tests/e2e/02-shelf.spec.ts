@@ -109,6 +109,7 @@ test("the shelf works from the keyboard", async ({ page, api }) => {
   await expect(page.getByRole("region", { name: "About Second" })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/projects\//);
+  await expect(manuscript(page)).toBeVisible();
 });
 
 test("the shelf counts words typed just before leaving the book", async ({ page, api }) => {

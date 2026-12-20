@@ -41,7 +41,8 @@ test("a sign-in older than ten minutes needs the passkey again before new recove
   await expect(dialog.getByRole("listitem")).toHaveCount(10);
   const recoveryCodes = await dialog.getByRole("listitem").allInnerTexts();
   saveAccount({ ...loadAccount(), recoveryCodes });
-  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.getByLabel("I have saved these").check();
+  await dialog.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Make new recovery codes" }).click();
   await expect(page.getByText(recoveryCodes[0])).toHaveCount(0);
 });
@@ -83,12 +84,46 @@ test("a second passkey can be added, used and removed, which signs the other dev
   await other.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(other).toHaveURL("/");
 
+  const question = page.getByRole("dialog", { name: "Remove this passkey?" });
   await remove.click();
+  await question.getByRole("button", { name: "Keep it" }).click();
+  await expect(question).toBeHidden();
+  await expect(remove).toBeEnabled();
+  await remove.click();
+  await question.getByRole("button", { name: "Remove passkey" }).click();
   await expect(remove).toHaveCount(0);
   await other.reload();
   await expect(other).toHaveURL("/sign-in");
   await other.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(other.getByRole("alert").filter({ hasText: "does not know that passkey" })).toBeVisible();
+});
+
+test("new recovery codes stay on screen until they are saved", async ({ openBrowser, allowed }) => {
+  allowed.push(/Failed to load resource.* 401 /);
+  const { page } = await ownSession(openBrowser);
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Make new recovery codes" }).click();
+  const dialog = page.getByRole("dialog", { name: "Make new recovery codes" });
+  await dialog.getByRole("button", { name: "Make new codes" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(10);
+  const recoveryCodes = await dialog.getByRole("listitem").allInnerTexts();
+  saveAccount({ ...loadAccount(), recoveryCodes });
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await expect(dialog.getByRole("listitem")).toHaveText(recoveryCodes);
+
+  const asked = page.waitForEvent("dialog");
+  void page.reload().catch(() => {});
+  const leave = await asked;
+  expect(leave.type()).toBe("beforeunload");
+  await leave.dismiss();
+  await expect(dialog.getByRole("listitem")).toHaveText(recoveryCodes);
+
+  await dialog.getByLabel("I have saved these").check();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(page).toHaveURL("/settings");
 });
 
 test("after signing out, Back shows no book and other tabs leave by themselves", async ({ openBrowser, api, allowed }) => {
@@ -113,6 +148,9 @@ test("after signing out, Back shows no book and other tabs leave by themselves",
 });
 
 test("signing out asks once about unsent details and once about a chapter only this browser has", async ({ openBrowser, api, allowed }) => {
+  // The tests above come close to the limit of ten sign-ins a minute, which a quiet minute resets.
+  test.setTimeout(130_000);
+  await new Promise((resolve) => setTimeout(resolve, 61_000));
   allowed.push(UNREACHABLE, /Failed to load resource.* 40[14] /);
   const { id } = await api.createBook("Only here");
   const { context, page } = await ownSession(openBrowser);

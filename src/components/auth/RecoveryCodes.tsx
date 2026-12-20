@@ -14,6 +14,14 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
     heading.current?.focus();
   }, []);
 
+  // Leaving before the codes are confirmed would lose them for good, so the browser asks first.
+  useEffect(() => {
+    if (saved) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [saved]);
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(`Longhand recovery codes\n${codes.join("\n")}`);
@@ -30,8 +38,8 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
         Your recovery codes
       </h2>
       <p className="mt-3">
-        If you lose your passkey, one of these codes lets you back in. Each works once. They are shown only now, so print
-        them or keep them in a password manager.
+        If you lose your passkey, these codes are the only way back in. Each works once. Longhand cannot show them again,
+        so print them or keep them in a password manager before you leave this page.
       </p>
       <ol className="mt-6 grid gap-x-8 gap-y-2 border-y border-line py-4 sm:grid-cols-2">
         {codes.map((code) => (

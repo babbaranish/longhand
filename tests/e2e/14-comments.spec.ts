@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { docxSource, docxText, download, pdfText } from "./files";
 import { expect, test, type Api } from "./fixtures";
 import { prose } from "./prose";
-import { expectSaved, manuscript, openBook, openTool, toEnd, undoIn, UNREACHABLE } from "./workspace";
+import { expectSaved, manuscript, openBook, openTool, row, toEnd, undoIn, UNREACHABLE } from "./workspace";
 
 const TEXT = "The lamp was lit. She waited by the old harbour wall";
 const highlight = (page: Page) => manuscript(page).locator(".comment");
@@ -53,7 +53,7 @@ test("a comment made beside the selection or from the toolbar is kept, and adds 
 
   await page.reload();
   await expect(highlight(page)).toHaveText(["The lamp", "harbour wall"]);
-  await openTool(page, "Comments");
+  // The panel was open before the reload, so it is open again.
   await expect(panel(page).getByRole("listitem")).toHaveCount(2);
 });
 
@@ -78,13 +78,43 @@ test("a comment can be edited, resolved, reopened, and deleted with undo", async
   await expect(panel(page).getByText("The north wall?")).toBeVisible();
 });
 
+test("the shortcut with the cursor in commented words shows their comment", async ({ page, api }) => {
+  const { id } = await book(api, "By shortcut");
+  await openBook(page, id);
+  await comment(page, 2, "Which wall?");
+  await page.getByRole("button", { name: "Close" }).click();
+  await toEnd(page);
+  await page.waitForTimeout(200);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Meta+Alt+a");
+  await expect(panel(page).locator("[aria-current]")).toContainText("Which wall?");
+  await expect(page.getByLabel("New comment")).toHaveCount(0);
+});
+
+test("a deleted comment can be put back after another chapter was opened", async ({ page, api }) => {
+  const { id, chapter } = await book(api, "Back again");
+  await api.addNode(id, { title: "Second" });
+  await openBook(page, id, chapter);
+  await comment(page, 2, "Which wall?");
+  await page.getByRole("group", { name: "Comment on harbour wall" }).getByRole("button", { name: "Delete" }).click();
+  await expect(highlight(page)).toHaveCount(0);
+  await row(page, /Second/).click();
+  await expect(manuscript(page)).toHaveText("");
+  await undoIn(page, "Deleted the comment").click();
+  await row(page, /Chapter 1|Untitled/).first().click();
+  await expect(highlight(page)).toHaveText("harbour wall");
+  await expect(panel(page).getByText("Which wall?")).toBeVisible();
+  await page.reload();
+  await expect(highlight(page)).toHaveText("harbour wall");
+});
+
 test("a comment leads to its words, and the words lead to their comment", async ({ page, api }) => {
   const { id } = await book(api, "Far down", [...prose(4_000), TEXT]);
   await openBook(page, id);
   await comment(page, 2, "Down here");
   await page.getByRole("button", { name: "Close" }).click();
-  await manuscript(page).focus();
-  await page.keyboard.press("Meta+ArrowUp");
+  await page.locator("#page").evaluate((element) => element.scrollTo(0, 0));
   await expect(highlight(page)).not.toBeInViewport();
   await openTool(page, "Comments");
   await panel(page).getByRole("button", { name: /harbour wall/ }).first().click();
@@ -93,6 +123,74 @@ test("a comment leads to its words, and the words lead to their comment", async 
   await highlight(page).click();
   await expect(page.getByRole("heading", { name: "Comments", exact: true, level: 2 })).toBeVisible();
   await expect(panel(page).locator("[aria-current]")).toContainText("Down here");
+});
+
+test("a press low on the page never moves it, whatever word is pressed", async ({ page, api }) => {
+  test.setTimeout(180_000);
+  const line = "The lamp was grammr lit. She waited by the old harbour wall";
+  const { id } = await book(api, "Low click", [...prose(1_500), line, ...prose(1_500, 7)]);
+  await openBook(page, id);
+  const target = manuscript(page).locator("p", { hasText: "harbour wall" });
+  await target.scrollIntoViewIfNeeded();
+  await expect(page.locator(".check-spelling", { hasText: "grammr" })).toBeVisible({ timeout: 30_000 });
+  await target.getByText("harbour").click({ position: { x: 5, y: 8 } });
+  await page.keyboard.press("Meta+ArrowRight");
+  await page.waitForTimeout(200);
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Alt+Shift+ArrowLeft");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Meta+Alt+a");
+  await page.getByLabel("New comment").fill("Low on the page");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(highlight(page)).toHaveText("harbour wall");
+  await page.getByRole("button", { name: "Close" }).click();
+
+  const card = page.getByRole("group", { name: "Suggestions for grammr" });
+  const wrong: string[] = [];
+  for (const word of ["waited", "grammr", "harbour"]) for (const fromBottom of [4, 12, 40, 150]) for (const hold of [0, 90, 250]) {
+    await page.locator("#page").evaluate((element) => element.scrollTo(0, 0));
+    await manuscript(page).locator("p").first().click();
+    // Puts the bottom of the word this far above the bottom of the window.
+    const at = await target.evaluate((paragraph, { word, fromBottom }) => {
+      const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode() as Text;
+      while (!node.data.includes(word)) node = walker.nextNode() as Text;
+      const range = document.createRange();
+      range.setStart(node, node.data.indexOf(word));
+      range.setEnd(node, node.data.indexOf(word) + word.length);
+      const host = document.getElementById("page")!;
+      host.scrollTop += range.getBoundingClientRect().bottom - (innerHeight - fromBottom);
+      const box = range.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2, top: host.scrollTop };
+    }, { word, fromBottom });
+    await page.waitForTimeout(150);
+    const top = () => page.locator("#page").evaluate((element) => element.scrollTop);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.waitForTimeout(hold);
+    const moved = Math.round((await top()) - at.top);
+    await page.mouse.up();
+    const faults = moved ? [`page moved ${moved} px`] : [];
+    if (word === "grammr" && !(await card.waitFor({ timeout: 1_500 }).then(() => true, () => false))) faults.push("no card");
+    if (word === "harbour" && !(await panel(page).locator("[aria-current]").waitFor({ timeout: 1_500 }).then(() => true, () => false))) faults.push("comment not opened");
+    await page.waitForTimeout(150);
+    if (word === "waited" && !moved && Math.abs((await top()) - at.top) > 1) faults.push("page moved after the release");
+    const caret = await target.evaluate((paragraph) => {
+      const selection = getSelection()!;
+      if (!paragraph.contains(selection.focusNode)) return { selected: selection.toString(), offset: -1 };
+      const before = document.createRange();
+      before.setStart(paragraph, 0);
+      before.setEnd(selection.focusNode!, selection.focusOffset);
+      return { selected: selection.toString(), offset: before.toString().length };
+    });
+    const start = line.indexOf(word);
+    if (caret.selected) faults.push(`selected "${caret.selected.slice(0, 40)}"`);
+    if (caret.offset < start || caret.offset > start + word.length) faults.push(`caret at ${caret.offset}, not in the word`);
+    if (faults.length) wrong.push(`${word}, ${fromBottom} px from the bottom, held ${hold} ms: ${faults.join(", ")}`);
+    if (await card.isVisible()) await page.keyboard.press("Escape");
+    const close = page.getByRole("button", { name: "Close" });
+    if (await close.isVisible()) await close.click();
+  }
+  expect(wrong).toEqual([]);
 });
 
 test("a comment outlives its words and an older version", async ({ page, api }) => {

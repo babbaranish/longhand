@@ -44,12 +44,12 @@ export function CoverField({ projectId, form }: { projectId: string; form: Draft
         <p className="text-sm text-ink-soft">No cover yet. Choose an image to show on the shelf.</p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button ref={choose} variant="quiet" busy={busy} onClick={() => input.current?.click()}>
+        <Button ref={choose} variant="outline" busy={busy} onClick={() => input.current?.click()}>
           {coverId ? "Replace image" : "Choose image"}
         </Button>
         {coverId && (
           <Button
-            variant="quiet"
+            variant="outline"
             disabled={busy}
             onClick={() => {
               form.change("coverAssetId", null, true);

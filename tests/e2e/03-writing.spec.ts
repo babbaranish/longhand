@@ -1,5 +1,6 @@
 import { DEFAULT_PREFERENCES, type Preferences } from "@/lib/types";
 import { expect, test } from "./fixtures";
+import { prose } from "./prose";
 import { blocks, expectSaved, manuscript, openBook, row, toEnd } from "./workspace";
 
 test("typed text is saved and the same after a reload", async ({ page, api }) => {
@@ -192,4 +193,47 @@ test("the editor uses the chosen font, toolbar and shortcuts", async ({ page, ap
   await expect(manuscript(page).locator("hr.scene-break")).toHaveCount(1);
   await page.keyboard.press("Meta+Shift+j");
   await expect(row(page, /^Chapter 2, /)).toBeVisible();
+});
+
+test("dragging a selection to the bottom edge scrolls on", async ({ page, api }) => {
+  const { id } = await api.createBook("Long selection");
+  const [chapter] = await api.tree(id);
+  await api.write(chapter.id, prose(4_000));
+  await openBook(page, id);
+  const box = (await manuscript(page).locator("p").first().boundingBox())!;
+  const top = () => page.locator("#page").evaluate((element) => element.scrollTop);
+  const before = await top();
+  await page.mouse.move(box.x + 100, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100, 600, { steps: 10 });
+  // A hand resting on the edge still moves a little.
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.move(box.x + 100 + (i % 2) * 12, 897);
+    await page.waitForTimeout(50);
+  }
+  await page.mouse.up();
+  expect((await top()) - before).toBeGreaterThan(200);
+  expect((await page.evaluate(() => getSelection()!.toString())).length).toBeGreaterThan(2_000);
+});
+
+test("the line being written stays well above the bottom of the window", async ({ page, api }) => {
+  const { id } = await api.createBook("Comfortable line");
+  const [chapter] = await api.tree(id);
+  await api.write(chapter.id, prose(2_000));
+  await openBook(page, id);
+  await toEnd(page);
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Another line at the end.", { delay: 10 });
+    const bottom = await manuscript(page).locator("p").last().evaluate((element) => element.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThan(900 * 0.75);
+    expect(bottom).toBeGreaterThan(96);
+  }
+  // Also when a click low on the page came first, which by itself must not move it.
+  await page.locator("#page").evaluate((element) => element.scrollTo(0, 600));
+  const x = (await manuscript(page).boundingBox())!.x + 200;
+  await page.mouse.click(x, 870);
+  await page.keyboard.type("word", { delay: 30 });
+  const caret = await page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+  expect(caret).toBeLessThan(900 * 0.75);
 });

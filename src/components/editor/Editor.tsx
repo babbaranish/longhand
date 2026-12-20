@@ -14,6 +14,7 @@ import { manuscriptExtensions } from "@/lib/editor/extensions";
 import { addImages, imageFiles, ImageUploads } from "@/lib/editor/images";
 import { SearchHighlight } from "@/lib/editor/search-highlight";
 import type { EditorFont, Preferences } from "@/lib/types";
+import { CaretScroll } from "./caret-scroll";
 import { CommentButton } from "./CommentButton";
 import { ImageDescription } from "./ImageDescription";
 import "./editor.css";
@@ -23,17 +24,6 @@ const FONTS: Record<EditorFont, string> = {
   instrument: '"Instrument Sans Variable", system-ui, sans-serif',
   "system-serif": '"Iowan Old Style", Palatino, Georgia, serif',
   typewriter: "ui-monospace, Menlo, Consolas, monospace",
-};
-
-
-// Read at each scroll, because the window changes size and a phone's keyboard covers half of it.
-const comfort = {
-  top: 96,
-  left: 0,
-  right: 0,
-  get bottom() {
-    return Math.round((window.visualViewport?.height ?? window.innerHeight) * 0.3);
-  },
 };
 
 /** The space under the last line belongs to the text: a click there carries on from the end. */
@@ -79,6 +69,7 @@ export function Editor({
       ImageUploads,
       SearchHighlight,
       CommentTools,
+      CaretScroll,
       ...(extraExtensions ?? []),
     ],
     [doc, extraExtensions],
@@ -103,8 +94,6 @@ export function Editor({
         // A browser translating the page would write its translation into the manuscript.
         translate: "no",
       },
-      scrollMargin: comfort,
-      scrollThreshold: comfort,
       handleDOMEvents: { mousedown: clickBelowText },
       // Word puts a picture of the text beside the text itself. The text wins.
       handlePaste: (view: EditorView, event: ClipboardEvent) =>

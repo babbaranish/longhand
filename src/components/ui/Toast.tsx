@@ -7,10 +7,15 @@ import { Button } from "./Button";
 import { cx } from "./cx";
 import { IconButton } from "./IconButton";
 import { subscribeModals, topModal } from "./modal-stack";
-import { trimToasts } from "./toast-queue";
+import { closeGone, trimToasts } from "./toast-queue";
 
 type Tone = "info" | "error";
-export type ToastOptions = { action?: { label: string; run: () => void }; tone?: Tone };
+export type ToastOptions = {
+  action?: { label: string; run: () => void };
+  tone?: Tone;
+  /** Runs once the toast is gone, after its action if that was chosen. */
+  onClose?: () => void;
+};
 type ToastFn = (message: string, options?: ToastOptions) => void;
 type ToastRecord = ToastOptions & { id: number; message: string; tone: Tone };
 
@@ -62,6 +67,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const modal = useSyncExternalStore(subscribeModals, topModal, noHost);
 
   useEffect(() => {
+    closeGone(toastsRef.current, toasts);
     toastsRef.current = toasts;
   }, [toasts]);
 

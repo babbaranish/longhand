@@ -65,12 +65,10 @@ function open(paragraphs: (string | Inline[])[], options: Partial<ChecksOptions>
     (plugin.props.decorations!.call(plugin, view.state) as DecorationSet)
       .find(undefined, undefined, (spec) => spec.finding)
       .map(({ from, to }) => view.state.doc.textBetween(from, to));
-  /** Where the mouse goes down can differ from where it comes up, because the page may scroll under it. */
-  const click = (position: number, pressed = true, released = pressed) => {
-    const event = (on: boolean) => ({ target: { closest: () => (on ? {} : null) } }) as unknown as MouseEvent;
-    plugin.props.handleDOMEvents!.mousedown!.call(plugin, view as unknown as EditorView, event(pressed));
-    plugin.props.handleClick!.call(plugin, view as unknown as EditorView, position, event(released));
-  };
+  const click = (position: number, on = true) =>
+    plugin.props.handleClick!.call(plugin, view as unknown as EditorView, position, {
+      target: { closest: () => (on ? {} : null) },
+    } as unknown as MouseEvent);
   return {
     drawn,
     click,
@@ -335,6 +333,18 @@ describe("underlining while writing, without the panel", () => {
     expect(page.drawn()).toEqual(["teh", "the the"]);
   });
 
+  it("tells screen readers about wrong words, not about repeated ones", async () => {
+    const page = open(["I saw teh the the sea."], WRITING);
+    await settle(START);
+    const said = checksState(page.editor)!.marks
+      .find()
+      .map((mark) => [mark.spec.finding.kind, (mark as unknown as { type: { attrs: object } }).type.attrs]);
+    expect(said).toEqual([
+      ["spelling", { class: "check check-spelling", "aria-invalid": "spelling" }],
+      ["repetition", { class: "check check-repetition" }],
+    ]);
+  });
+
   it("keeps its underlines while the panel opens and closes", async () => {
     const page = open(["Up teh hill."], WRITING);
     await settle(START);
@@ -426,14 +436,6 @@ describe("the card", () => {
   it("does not open for a click in the space after a word at the end of a line", async () => {
     const page = await start();
     page.click(10, false);
-    expect(card(page)).toBeNull();
-  });
-
-  it("opens for the word that was pressed when the page scrolls under the mouse", async () => {
-    const page = await start();
-    page.click(8, true, false);
-    expect(card(page)).not.toBeNull();
-    page.click(10, false, true);
     expect(card(page)).toBeNull();
   });
 

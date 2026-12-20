@@ -5,6 +5,7 @@ import { type FormEvent, useState } from "react";
 import { Button, Field, Input } from "@/components/ui";
 import { regenerateRecoveryCodes, setUp } from "@/lib/auth-client";
 import { RecoveryCodes } from "./RecoveryCodes";
+import { setupCodeFrom } from "./setup-code";
 
 export function SetupForm() {
   const router = useRouter();
@@ -22,7 +23,7 @@ export function SetupForm() {
     try {
       // The account can exist while its codes failed to load, so a retry must not create it again.
       if (!created) {
-        await setUp(name, code);
+        await setUp(name, setupCodeFrom(code));
         setCreated(true);
       }
       setCodes(await regenerateRecoveryCodes());
@@ -49,20 +50,29 @@ export function SetupForm() {
           ? "Your passkey is ready. The last step is to save your recovery codes."
           : "This makes the one account that can open your books. You will sign in with a passkey, using your fingerprint, face or device password."}
       </p>
+      {!created && (
+        <p className="mt-3 text-ink-soft">
+          Your passkey will only work at the address you are using now. If you also want to write on your phone, read
+          “Use it on your phone” in docs/RUN-LOCALLY.md first.
+        </p>
+      )}
       <form onSubmit={submit} className="mt-8 grid gap-5">
         {!created && (
           <>
             <Field label="Your name">
               <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} autoComplete="name" />
             </Field>
-            <Field label="Setup code" hint="The SETUP_CODE that was made when you set up Longhand. The run guide shows how to find it.">
+            <Field
+              label="Setup code"
+              hint="A long code made when Longhand was installed. The file docs/RUN-LOCALLY.md in the Longhand folder shows how to find it. Paste only the part after SETUP_CODE=."
+            >
               <Input
-                type="password"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 required
-                maxLength={200}
+                maxLength={220}
                 autoComplete="off"
+                spellCheck={false}
               />
             </Field>
           </>

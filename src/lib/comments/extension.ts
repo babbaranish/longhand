@@ -196,6 +196,13 @@ function commentAt(state: EditorState, pos: number): string | null {
   return ids.sort((a, b) => length(a) - length(b))[0] ?? null;
 }
 
+/** Makes the comment the caret is in the active one. False when it is in none, or words are selected. */
+export function selectCommentAtCaret({ state, view }: Editor): boolean {
+  const id = state.selection.empty && key.getState(state) ? commentAt(state, state.selection.head) : null;
+  if (id) set(view, { activeId: id });
+  return id !== null;
+}
+
 export function canComment({ selection, doc }: EditorState): boolean {
   return !(selection instanceof NodeSelection) && !selection.empty && wordsIn(doc, selection.from, selection.to) !== "";
 }

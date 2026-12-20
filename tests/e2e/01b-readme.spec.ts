@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import type { Page } from "@playwright/test";
+import { localDay } from "@/lib/words";
 import { expect, test, type Api } from "./fixtures";
 import { download } from "./files";
 import { closeTool, manuscript, openBook } from "./workspace";
 
-const IMAGES = "docs/images";
+// README_IMAGES can also name another folder, to look at the pictures before replacing any.
+const IMAGES = process.env.README_IMAGES === "1" ? "docs/images" : (process.env.README_IMAGES ?? "");
+const YESTERDAY = localDay(new Date(Date.now() - 24 * 60 * 60_000));
 const OPENING = [
   "The bell for low water had already rung when Odile found the second key.",
   "It was lying in the flour. She had put her hand in for the scoop and closed it on something cold, and for a moment she only stood there, white to the wrist, listening to the gulls argue on the roof. Nobody kept keys in flour. Nobody in this house had kept anything from her at all, or so she had believed until a little after six that morning.",
@@ -47,7 +50,9 @@ async function novel(api: Api) {
     [high, "A Cup Still Warm", 3_400], [high, "The Keeper’s Arithmetic", 2_100], [high, "Back Before the Bell", 900],
   ] as const) {
     const chapter = await api.addNode(id, { title, parentId: part.id });
-    await api.write(chapter.id, words ? filler(words) : [...OPENING, ...LATER, ...filler(1_200)]);
+    // Only the opening counts as written today.
+    if (!words) await api.write(chapter.id, OPENING);
+    await api.write(chapter.id, words ? filler(words) : [...LATER, ...filler(1_200)], YESTERDAY);
   }
   await api.call("PATCH", `/api/nodes/${first.id}`, { deleted: true });
   return { id, opening: (await api.tree(id)).find((node) => node.title === "The Second Key")!.id };
@@ -71,7 +76,7 @@ function pdfPage(pdf: string, holds: string, png: string) {
     const pdf = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
     for (let i = 0; i < pdf.pageCount; i++) {
       const page = pdf.pageAtIndex(i);
-      if (!ObjC.unwrap(page.string).includes(argv[1])) continue;
+      if (!(ObjC.unwrap(page.string) || "").includes(argv[1])) continue;
       const size = page.boundsForBox(0).size, scale = 1400 / size.height;
       const picture = page.thumbnailOfSizeForBox($.NSMakeSize(size.width * scale, 1400), 0);
       const bitmap = $.NSBitmapImageRep.imageRepWithData(picture.TIFFRepresentation);
@@ -95,7 +100,7 @@ test.describe("pictures for the README", () => {
       ["An Inventory of Fog", "slate", 400, 40_000, "idea"],
     ] as const) {
       const book = await api.createBook(title, { cloth, targetWords: target, status });
-      await api.write((await api.tree(book.id))[0].id, filler(words));
+      await api.write((await api.tree(book.id))[0].id, filler(words), YESTERDAY);
     }
     const { id, opening } = await novel(api);
     await openBook(page, id, opening);

@@ -17,7 +17,7 @@ A private place to write novels. It runs on your own computer, for one writer, a
 - **Comments.** Highlight some text and leave yourself a comment on it.
 - **Characters and notes,** linked to the chapters they belong to.
 - **Search and replace** across the whole book.
-- **Writing checks.** Spelling, grammar, repeated words and long sentences, checked on your own device. They only underline, and never change your text.
+- **Writing checks.** Spelling, grammar and repeated words are underlined while you write. Click an underlined word to see suggestions. The checks panel also shows long sentences. Everything is checked on your own device, and your text only changes when you choose a suggestion.
 - **Goals.** Word targets, daily goals and streaks.
 - **Export** to Word, to a typeset 6 by 9 inch PDF, and to plain text.
 - **Works on a phone,** over a private network.
@@ -30,9 +30,9 @@ A private place to write novels. It runs on your own computer, for one writer, a
 
 This works on Windows, Mac and Linux. Everyone who does this gets their own private copy, on their own computer.
 
-1. **Install [Docker Desktop](https://www.docker.com/products/docker-desktop/)** and open it once. On Linux, install [Docker Engine](https://docs.docker.com/engine/install/) 28 or newer with the Compose plugin. You also need [Git](https://git-scm.com/downloads) and about 8 GB of free disk space.
+1. **Install [Docker Desktop](https://www.docker.com/products/docker-desktop/)** and open it once. On Linux, install [Docker Engine](https://docs.docker.com/engine/install/) 28 or newer with the Compose plugin. You also need [Git](https://git-scm.com/downloads) and about 8 GB of free disk space. On Linux, then run `sudo usermod -aG docker $USER` and restart the computer, or put `sudo` in front of every `docker` command.
 
-2. **Open a terminal.** On Windows that is PowerShell, on a Mac it is Terminal. Get Longhand and start it:
+2. **Open a new terminal window,** after everything is installed. On Windows, click Start, type `PowerShell` and press Enter. On a Mac, open Terminal. On Ubuntu, press Ctrl+Alt+T. If it says `git` or `docker` is not recognized, close the window and open a new one. Get Longhand and start it:
 
    ```
    git clone https://github.com/babbaranish/longhand
@@ -48,18 +48,18 @@ This works on Windows, Mac and Linux. Everyone who does this gets their own priv
    docker compose exec app grep SETUP_CODE /secrets/app.env
    ```
 
-5. **Open http://longhand.localhost:3210** in Chrome, Edge or Firefox. Enter your name and the setup code, and create your passkey with your fingerprint, your face, a PIN or a security key. There is no password.
+5. **Open http://longhand.localhost:3210** in Chrome, Edge or Firefox, or your Tailscale address if you set one up in step 3. Enter your name and the setup code, and create your passkey with your fingerprint, your face, a PIN or a security key. On Linux, use Chrome: it can keep the passkey in your Google account. Firefox on Linux needs a security key. There is no password.
 
 6. **Save your recovery codes**, on paper or in a password manager. They are the only way in if you lose your passkey.
 
 7. **Start your first book.**
 
-Every day after that:
+Every day after that, open a terminal and run `cd longhand` first. Then:
 
-| To do this | Run this in the Longhand folder |
+| To do this | Do this |
 |---|---|
 | Stop Longhand | `docker compose stop` |
-| Start it again | `docker compose start` |
+| Start it again | Open Docker Desktop, wait until it is running, then run `docker compose start` |
 | Back up your writing | [the backup steps](docs/RUN-LOCALLY.md#back-up-with-docker) |
 | Update to a new version | [the update steps](docs/RUN-LOCALLY.md#update) |
 

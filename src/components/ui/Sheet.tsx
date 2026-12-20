@@ -47,7 +47,7 @@ export function Sheet({
         bottom
           ? "inset-x-0 top-auto bottom-0 h-[45dvh] w-full max-w-none rounded-t-md border-t border-line starting:translate-y-full"
           : cx(
-              "h-dvh w-[min(22rem,88vw)] max-w-none border-line backdrop:bg-ink/40",
+              "h-dvh w-[min(22rem,88vw)] max-w-none border-line backdrop:bg-(--scrim)",
               side === "left" ? "mr-auto ml-0 border-r starting:-translate-x-full" : "ml-auto mr-0 border-l starting:translate-x-full",
             ),
       )}

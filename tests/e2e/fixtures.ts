@@ -80,10 +80,10 @@ export async function hasAccount(request: APIRequestContext): Promise<boolean> {
 }
 
 /** Fills in the setup form and keeps the new passkey and codes for later runs. Ends on the codes. */
-export async function createAccount(page: Page): Promise<string[]> {
+export async function createAccount(page: Page, code = SETUP_CODE): Promise<string[]> {
   const device = await addAuthenticator(page);
   await page.getByLabel("Your name").fill("Test Writer");
-  await page.getByLabel("Setup code").fill(SETUP_CODE);
+  await page.getByLabel("Setup code").fill(code);
   await page.getByRole("button", { name: "Create my passkey" }).click();
   let recoveryCodes: string[] = [];
   try {
@@ -172,7 +172,7 @@ export class Api {
     });
 
   /** Adds paragraphs to the end of a chapter, as another device would. */
-  async write(nodeId: string, paragraphs: string[]) {
+  async write(nodeId: string, paragraphs: string[], day = localDay()) {
     const doc = await this.document(nodeId);
     const before = Y.encodeStateVector(doc);
     doc.transact(() => {
@@ -185,7 +185,7 @@ export class Api {
     await this.call("POST", `/api/documents/${nodeId}/sync`, {
       update: toBase64(Y.encodeStateAsUpdate(doc, before)),
       stateVector: toBase64(Y.encodeStateVector(doc)),
-      day: localDay(),
+      day,
     });
   }
 

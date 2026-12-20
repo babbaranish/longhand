@@ -58,7 +58,9 @@ test("create and rename chapters, parts and scenes", async ({ page, api }) => {
   await page.keyboard.press("F2");
   await page.getByRole("textbox", { name: "Title of Chapter 1" }).fill("Opening");
   await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
   await row(page, /Second, /).dblclick();
+  await page.waitForTimeout(300);
   await page.getByRole("textbox", { name: /^Title of / }).fill("Not this");
   await page.keyboard.press("Escape");
   await expectOrder(page, api, id, ["Opening", "Second", "  At the door", "Part of the north"]);
