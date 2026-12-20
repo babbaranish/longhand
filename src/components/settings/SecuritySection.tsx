@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button, Dialog, Field, Input } from "@/components/ui";
+import { useEffect, useRef, useState } from "react";
+import { passkeyForm } from "@/components/auth/schemas";
+import { Button, Dialog, Field, Input, useFieldErrors } from "@/components/ui";
 import {
   addPasskey,
   deletePasskey,
@@ -32,12 +33,46 @@ interface OnlyCopies {
   downloaded: boolean;
 }
 
+/** Holds its own text and messages, so that it starts clean each time it opens. */
+function PasskeyForm({ busy, onAdd, onCancel }: { busy: boolean; onAdd(name: string): void; onCancel(): void }) {
+  const [name, setName] = useState("");
+  const { errors, valid, formProps } = useFieldErrors(passkeyForm, { name });
+  return (
+    <form {...formProps((data) => onAdd(data.name))} className="grid gap-3">
+      <Field
+        label="Passkey name"
+        required
+        hint="Helps you tell your passkeys apart."
+        maxLength={100}
+        error={errors.name}
+        valid={valid.name}
+      >
+        <Input
+          autoFocus
+          name="name"
+          value={name}
+          maxLength={200}
+          autoComplete="off"
+          placeholder="For example, MacBook"
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Field>
+      <div className="flex gap-2">
+        <Button type="submit" busy={busy}>
+          Save passkey
+        </Button>
+        <Button variant="quiet" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export function SecuritySection() {
   const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [name, setName] = useState("");
-  const [nameError, setNameError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [codesOpen, setCodesOpen] = useState(false);
   const [unsaved, setUnsaved] = useState<{ note: string | null } | null>(null);
@@ -46,8 +81,7 @@ export function SecuritySection() {
   const [elsewhere, setElsewhere] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
   const [removing, setRemoving] = useState<{ passkey: PasskeyInfo; row: HTMLElement | null } | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  // Set when the add form closes, so focus returns to the button that opened it.
-  const returnToAdd = useRef(false);
+  const wasAdding = useRef(false);
   // Unsent book details from this browser, offered before they are deleted at sign-out.
   const [copiesOffer, setCopiesOffer] = useState<{ downloaded: boolean } | null>(null);
   // Kept across the only-copies step, so confirming one offer does not drop the other.
@@ -66,34 +100,20 @@ export function SecuritySection() {
 
   // The form's button is gone while the form is open, so focus returns to the add button when it closes.
   useEffect(() => {
-    if (!adding && returnToAdd.current) {
-      returnToAdd.current = false;
-      addButton.current?.focus();
-    }
+    if (!adding && wasAdding.current) addButton.current?.focus();
+    wasAdding.current = adding;
   }, [adding]);
 
   async function refresh() {
     setPasskeys(await listPasskeys());
   }
 
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setNameError("Give the passkey a name, for example MacBook.");
-      return;
-    }
-    if (trimmed.length > 100) {
-      setNameError("Use 100 characters or fewer.");
-      return;
-    }
-    setNameError(null);
+  async function add(trimmed: string) {
+    if (busy) return;
     setError(null);
     setBusy(true);
     try {
       await addPasskey(trimmed);
-      setName("");
-      returnToAdd.current = true;
       setAdding(false);
       await refresh();
     } catch (caught) {
@@ -247,32 +267,7 @@ export function SecuritySection() {
         )}
         <p className="text-sm text-ink-soft">You may be asked to confirm it is you before you change passkeys.</p>
         {adding ? (
-          <form onSubmit={(event) => void add(event)} className="grid gap-3" noValidate>
-            <Field label="Passkey name" hint="Helps you tell your passkeys apart." error={nameError ?? undefined}>
-              <Input
-                autoFocus
-                value={name}
-                maxLength={200}
-                autoComplete="off"
-                placeholder="For example, MacBook"
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-            <div className="flex gap-2">
-              <Button type="submit" busy={busy}>
-                Save passkey
-              </Button>
-              <Button
-                variant="quiet"
-                onClick={() => {
-                  returnToAdd.current = true;
-                  setAdding(false);
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </form>
+          <PasskeyForm busy={busy} onAdd={(name) => void add(name)} onCancel={() => setAdding(false)} />
         ) : (
           <div>
             <Button ref={addButton} variant="quiet" onClick={() => setAdding(true)}>

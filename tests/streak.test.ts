@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lastDays, streak, weekStart } from "@/lib/streak";
+import { daysBetween, lastDays, monthStart, streak, totalsBy, weekStart } from "@/lib/streak";
 
 const days = (entries: Record<string, number>) => new Map(Object.entries(entries));
 
@@ -83,5 +83,45 @@ describe("weekStart", () => {
     expect(weekStart("2027-01-01")).toBe("2026-12-28");
     // 2026-03-01 is a Sunday.
     expect(weekStart("2026-03-01")).toBe("2026-02-23");
+  });
+});
+
+describe("monthStart", () => {
+  it("is the first of the same month", () => {
+    expect(monthStart("2026-12-20")).toBe("2026-12-01");
+    expect(monthStart("2028-02-29")).toBe("2028-02-01");
+  });
+});
+
+describe("daysBetween", () => {
+  it("counts whole days, across clock changes and leap days", () => {
+    expect(daysBetween("2026-03-07", "2026-03-30")).toBe(23);
+    expect(daysBetween("2028-02-28", "2028-03-01")).toBe(2);
+    expect(daysBetween("2026-12-20", "2026-12-19")).toBe(-1);
+  });
+});
+
+describe("totalsBy", () => {
+  it("adds days up into weeks and months, oldest first", () => {
+    const list = lastDays("2026-12-20", 22).map((day) => ({ day, words: 1 }));
+    expect(totalsBy(list, weekStart)).toEqual([
+      { day: "2026-11-23", words: 1 },
+      { day: "2026-11-30", words: 7 },
+      { day: "2026-12-07", words: 7 },
+      { day: "2026-12-14", words: 7 },
+    ]);
+    expect(totalsBy(list, monthStart)).toEqual([
+      { day: "2026-11-01", words: 2 },
+      { day: "2026-12-01", words: 20 },
+    ]);
+  });
+
+  it("finds twelve whole months in 366 days, also in a leap year", () => {
+    for (const today of ["2026-12-31", "2028-12-31", "2027-01-01"]) {
+      const months = totalsBy(lastDays(today, 366).map((day) => ({ day, words: 1 })), monthStart).slice(-12);
+      expect(months).toHaveLength(12);
+      expect(months[0].words).toBeGreaterThanOrEqual(28);
+      expect(monthStart(months[0].day)).toBe(months[0].day);
+    }
   });
 });

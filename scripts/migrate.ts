@@ -31,6 +31,11 @@ main(async () => {
     console.log("Waiting to be applied to the database longhand:");
     for (const { tag } of pending) console.log(`  drizzle/${tag}.sql`);
     if (values["dry-run"]) return console.log("Dry run: nothing was changed.");
+    // An older Longhand that is still running would store chapters in a way the new one cannot open.
+    const running = await client.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND usename = 'longhand_app' LIMIT 1",
+    );
+    if (running.rowCount) throw new Error("Longhand is still running. Stop it first, then run this again. Nothing was changed.");
     if (!(await confirm("Apply them?"))) return console.log("Nothing was changed.");
     await migrate(drizzle(client), { migrationsFolder });
     console.log("Done. The database longhand is up to date.");

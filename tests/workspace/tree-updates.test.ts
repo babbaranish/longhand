@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { insideOf, moveNode, neighbourOf, newChapterParent, placeNode, putBack, removeNode, startNode } from "@/components/workspace/tree-updates";
-import { flatten } from "@/lib/tree";
+import { flatten, plotsOf } from "@/lib/tree";
 import type { TreeNode } from "@/lib/types";
 import { BOOK, node } from "./book";
 
@@ -23,6 +23,20 @@ describe("changing the tree", () => {
   it("leaves the tree alone when the row or its new parent is gone", () => {
     expect(moveNode(BOOK, "gone", { parentId: null, section: "body", index: 0 })).toBe(BOOK);
     expect(moveNode(BOOK, "one", { parentId: "gone", section: "body", index: 0 })).toBe(BOOK);
+  });
+
+  it("counts plot points and text apart", () => {
+    const tree = [
+      node("one", "chapter", 0), node("two", "chapter", 1), node("act", "act", 2),
+      node("p", "plot", 0), node("q", "plot", 1), node("r", "plot", 0, "act"),
+    ];
+    const plots = (of: TreeNode[], parentId: string | null) => plotsOf(of, parentId).map((n) => n.id);
+    const swapped = moveNode(tree, "q", { parentId: null, section: "body", index: 0 });
+    expect([plots(swapped, null), order(swapped)]).toEqual([["q", "p"], "one two act"]);
+    const inside = moveNode(tree, "p", { parentId: "act", section: "body", index: 1 });
+    expect([plots(inside, null), plots(inside, "act")]).toEqual([["q"], ["r", "p"]]);
+    const chapter = moveNode(tree, "two", { parentId: null, section: "body", index: 0 });
+    expect([plots(chapter, null), order(chapter)]).toEqual([["p", "q"], "two one act"]);
   });
 
   it("removes a row with everything inside, and puts it back where it was", () => {
@@ -63,5 +77,19 @@ describe("choosing what to open", () => {
     expect(newChapterParent(BOOK, "light")).toBe("light");
     expect(newChapterParent(BOOK, "epigraph")).toBe("light");
     expect(newChapterParent([node("loose", "chapter", 0)], "loose")).toBeNull();
+  });
+
+  it("adds a new chapter to an act just as to a part", () => {
+    const tree = [node("act", "act", 0), node("in", "chapter", 0, "act"), node("idea", "plot", 5)];
+    expect(newChapterParent(tree, "in")).toBe("act");
+    expect(newChapterParent(tree, null)).toBe("act");
+  });
+
+  it("never opens an act or a plot point by itself", () => {
+    const tree = [node("idea", "plot", 0), node("act", "act", 0), node("hint", "plot", 0, "act"), node("in", "chapter", 0, "act")];
+    expect(startNode(tree, "idea", "hint")).toBe("in");
+    expect(startNode([node("idea", "plot", 0)], null, null)).toBeNull();
+    expect(neighbourOf([...tree, node("next", "act", 1), node("far", "chapter", 0, "next")], "in")?.id).toBe("far");
+    expect(neighbourOf(tree, "in")).toBeNull();
   });
 });

@@ -1,20 +1,41 @@
-import type { ProjectStatus, ProjectType, WritingStats } from "@/lib/types";
+import type { Cloth, Project, ProjectStatus, ProjectType, WritingStats } from "@/lib/types";
 
 export const TYPE_LABELS: Record<ProjectType, string> = {
   novel: "Novel", novella: "Novella", short_story: "Short story", poetry: "Poetry",
   screenplay: "Screenplay", essay: "Essay",
 };
 
-export const STATUS_LABELS: Record<ProjectStatus, string> = {
-  idea: "Idea", outlining: "Outlining", drafting: "Drafting", editing: "Editing", completed: "Completed",
+export const CLOTH_LABELS: Record<Cloth, string> = {
+  bottle: "Bottle green", oxblood: "Oxblood", navy: "Navy", ochre: "Ochre", plum: "Plum", slate: "Slate",
 };
+
+/** The groups of the library, in order. "all" is every book that is neither archived nor deleted. */
+export const GROUP_LABELS = {
+  all: "All", planning: "Planning", drafting: "Drafting", editing: "Editing", completed: "Completed",
+  archived: "Archived", deleted: "Deleted",
+};
+export type BookGroup = keyof typeof GROUP_LABELS;
+
+const STATUS_GROUPS: Record<ProjectStatus, BookGroup> = {
+  idea: "planning", outlining: "planning", drafting: "drafting", editing: "editing", completed: "completed",
+};
+/** What a writer can choose. "idea" is stored on new books, and reads as Planning too. */
+export const STATUS_CHOICES: ProjectStatus[] = ["outlining", "drafting", "editing", "completed"];
+export const choiceOf = (status: ProjectStatus): ProjectStatus => (status === "idea" ? "outlining" : status);
+export const statusLabel = (status: ProjectStatus) => GROUP_LABELS[STATUS_GROUPS[status]];
+
+export function groupOf({ status, archivedAt, deletedAt }: Pick<Project, "status" | "archivedAt" | "deletedAt">): BookGroup {
+  if (deletedAt) return "deleted";
+  return archivedAt ? "archived" : STATUS_GROUPS[status];
+}
 
 export const SUGGESTED_TARGETS: Record<ProjectType, number> = {
   novel: 80_000, novella: 30_000, short_story: 5_000, poetry: 10_000, screenplay: 20_000, essay: 3_000,
 };
 
 export const number = (n: number) => n.toLocaleString("en-US");
-const words = (n: number) => `${number(n)} ${n === 1 ? "word" : "words"}`;
+export const counted = (n: number, thing: string) => `${number(n)} ${thing}${n === 1 ? "" : "s"}`;
+const words = (n: number) => counted(n, "word");
 
 export function progressSentence(stats: WritingStats, goal: number): string {
   const left = goal - stats.today;
@@ -42,6 +63,15 @@ export function lastOpened(iso: string | null, now = new Date()): string {
   if (days < 7) return `Opened ${days} days ago`;
   const year = date.getFullYear() === now.getFullYear() ? undefined : "numeric";
   return `Opened ${date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year })}`;
+}
+
+export function lastEdited(iso: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "Edited just now";
+  if (minutes < 60) return `Edited ${counted(minutes, "minute")} ago`;
+  if (minutes < 24 * 60) return `Edited ${counted(Math.floor(minutes / 60), "hour")} ago`;
+  if (minutes < 7 * 24 * 60) return `Edited ${counted(Math.floor(minutes / (24 * 60)), "day")} ago`;
+  return `Edited ${new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`;
 }
 
 /** null means no target. undefined means it is not a number the server accepts. */

@@ -11,7 +11,9 @@ import { localDay } from "@/lib/words";
 interface Props {
   projectId: string;
   editor: TiptapEditor | null;
-  activeNodeId: string | null;
+  /** the open draft */
+  documentId: string | null;
+  /** Opens a chapter at its primary draft, the one a whole-book search reads. */
   onOpenNode(id: string): void;
   onReplaced(nodeIds: string[]): void;
   /** Sends the editor's latest text to the server. Rejects if it could not be saved. */
@@ -37,7 +39,7 @@ const UNSAVED = "Your latest text could not be saved, so the results may be out 
 const UNSAVED_REPLACE = "Your latest text could not be saved, so nothing was replaced. Try again.";
 const SEARCH_FAILED = "Search failed. Check the connection, then try again.";
 
-export function SearchPanel({ projectId, editor, activeNodeId, onOpenNode, onReplaced, onBeforeReplace }: Props) {
+export function SearchPanel({ projectId, editor, documentId, onOpenNode, onReplaced, onBeforeReplace }: Props) {
   const toast = useToast();
   const [scope, setScope] = useState<Scope>("chapter");
   const [query, setQuery] = useState("");
@@ -99,7 +101,7 @@ export function SearchPanel({ projectId, editor, activeNodeId, onOpenNode, onRep
     return () => {
       if (!editor.isDestroyed) editor.commands.setSearch(null);
     };
-  }, [editor, scope, activeNodeId, query, matchCase, wholeWord]);
+  }, [editor, scope, documentId, query, matchCase, wholeWord]);
 
   // Reads the latest prop without re-running the search when the parent re-renders.
   const saveFirst = useEffectEvent(() => onBeforeReplace?.() ?? Promise.resolve());
@@ -221,7 +223,7 @@ export function SearchPanel({ projectId, editor, activeNodeId, onOpenNode, onRep
             type="button"
             aria-pressed={scope === item}
             onClick={() => setScope(item)}
-            className={`-mb-px inline-flex items-center border-b-2 pb-2 text-sm max-md:min-h-11 ${
+            className={`-mb-px inline-flex items-center border-b-2 pb-2 text-sm touch:min-h-11 ${
               scope === item ? "border-ink text-ink" : "border-transparent text-ink-soft hover:text-ink"
             }`}
           >
@@ -346,8 +348,8 @@ function BookResults({
   return (
     <ul className="flex flex-col">
       {hits.map((hit) => (
-        <li key={hit.nodeId} className="border-b border-line py-4 last:border-b-0">
-          <label className="flex items-center gap-3 text-sm font-medium">
+        <li key={hit.nodeId} className="border-b border-line py-4 last:border-b-0 touch:py-2">
+          <label className="flex items-center gap-3 text-sm font-medium touch:min-h-11">
             <input
               type="checkbox"
               checked={!unchecked.includes(hit.nodeId)}
@@ -363,7 +365,7 @@ function BookResults({
                 <button
                   type="button"
                   onClick={() => onChoose(hit.nodeId)}
-                  className="flex w-full items-center rounded-sm py-1 text-left font-serif text-sm leading-6 text-ink-soft hover:text-ink max-md:min-h-11"
+                  className="flex w-full items-center rounded-sm py-1 text-left font-serif text-sm leading-6 text-ink-soft hover:text-ink touch:min-h-11"
                 >
                   {/* One child, or the flex row would drop the spaces around the match. */}
                   <span>

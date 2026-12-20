@@ -1,21 +1,29 @@
 import * as Y from "yjs";
 import { ApiError } from "@/lib/api";
+import { IDLE, type SaveInfo, type SavePhase } from "@/lib/save-info";
 import type { SyncRequest, SyncResponse } from "@/lib/types";
+import { localDay } from "@/lib/words";
 import { commentsText, plainText } from "./plain-text";
-import { SERVER, SyncEngine } from "./sync-engine";
-
-export type SaveState = "loading" | "saved" | "saving" | "offline" | "error";
+import { SERVER, SyncEngine, type DayReport } from "./sync-engine";
+import { TextCounter } from "./text-counter";
 
 export interface DocumentView {
   doc: Y.Doc | null;
-  saveState: SaveState;
+  /** Why there is no text yet, or what is wrong with saving it. */
   error: string | null;
+  /** For <SaveStatus>. While there is no document, `error` above says why. */
+  save: SaveInfo;
+  /** Deleted, here or in another window, with its chapter or alone. Its text is still stored. null until the server has said. */
+  deleted: boolean | null;
   wordCount: number | null;
   projectWordCount: number | null;
   /** Fetches edits made elsewhere. */
   pull(): Promise<void>;
-  /** Resolves when the server has every edit made before the call, rejects if it can't be reached. */
-  flush(): Promise<void>;
+  /**
+   * Resolves when the server has every edit made before the call, rejects if it can't be reached. `manual` is for the
+   * save button and shortcut: until the next edit, the text then counts as saved by the writer.
+   */
+  flush(options?: { manual?: boolean }): Promise<void>;
 }
 
 /** A chapter's copy in this browser. It writes every document update by itself. */
@@ -48,12 +56,12 @@ export interface Channel {
 
 /** Everything a session needs from the browser, so that tests can stand in for it. */
 export interface Browser {
-  openLocal(nodeId: string, doc: Y.Doc): LocalCopy;
-  openChannel(nodeId: string, receive: (message: ChannelMessage) => void): Channel;
-  send(nodeId: string, request: SyncRequest, closing: boolean): Promise<SyncResponse>;
+  openLocal(documentId: string, doc: Y.Doc): LocalCopy;
+  openChannel(documentId: string, receive: (message: ChannelMessage) => void): Channel;
+  send(documentId: string, request: SyncRequest, closing: boolean): Promise<SyncResponse>;
   marks: Marks;
-  localNodeIds(): Promise<string[]>;
-  deleteLocal(nodeId: string): Promise<void>;
+  localDocumentIds(): Promise<string[]>;
+  deleteLocal(documentId: string): Promise<void>;
   isVisible(): boolean;
 }
 
@@ -67,6 +75,9 @@ const NOT_STORED =
   "This chapter isn't stored in this browser, and Longhand can't reach the server. It will open when the connection is back.";
 const SERVER_ONLY =
   "This browser can't keep a copy of this chapter, so your text is only being saved on the server. Free up disk space or leave private browsing, then reload the page if this message stays.";
+const KEPT =
+  "Longhand can't reach the server. Your words are kept in this browser and will be sent when the connection is back.";
+const NOTHING_UNSENT = "Longhand can't reach the server. You can keep writing, your words are kept in this browser.";
 const ONLY_HERE = "Your latest changes are only in this tab, so keep it open.";
 const UNREADABLE =
   "This browser could not read one of its chapter copies, so all of them were kept. Reload the page and try again.";
@@ -75,6 +86,7 @@ const UNCONFIRMED =
 
 /** A chapter that this browser holds and the server does not have at all. */
 export interface OnlyCopy {
+  /** The draft's id. */
   nodeId: string;
   text: string;
 }
@@ -90,14 +102,15 @@ export class OnlyCopyError extends Error {
 
 const OTHER_WINDOW = Symbol("other window");
 
-/** Marks are keyed by chapter and window. */
-const nodeOf = (key: string) => key.split(" ")[0];
+/** Marks are keyed by draft and window. */
+const draftOf = (key: string) => key.split(" ")[0];
 
 /** Before the chapter is opened, and while rendering on the server. */
 export const LOADING: DocumentView = {
   doc: null,
-  saveState: "loading",
   error: null,
+  save: { ...IDLE, phase: "loading" },
+  deleted: null,
   wordCount: null,
   projectWordCount: null,
   // Opening fetches the newest text anyway.
@@ -107,9 +120,15 @@ export const LOADING: DocumentView = {
   },
 };
 
+const same = <T extends object>(a: T, b: T) => (Object.keys(a) as (keyof T)[]).every((field) => a[field] === b[field]);
+
 /** One open chapter: its document, its copy in this browser and its line to the server. */
 class Session {
   users = 0;
+  /** How many of the users show it on the page. */
+  shown = 0;
+  /** The book it belongs to, once that is known. */
+  projectId: string | null = null;
   view: DocumentView;
   /** The local copy was read in full. */
   loaded = false;
@@ -117,6 +136,7 @@ class Session {
 
   private readonly doc = new Y.Doc();
   private readonly engine: SyncEngine;
+  private readonly counter = new TextCounter(this.doc);
   private readonly channel: Channel;
   private readonly key: string;
   private local: LocalCopy | null = null;
@@ -124,6 +144,10 @@ class Session {
   private broken = false;
   private ready = false;
   private closed = false;
+  private wordsAtStart = 0;
+  /** The writer asked for a save and has not written since. */
+  private manual = false;
+  private retrying = false;
 
   private edits = 0;
   private storedEdits = 0;
@@ -133,22 +157,29 @@ class Session {
   private listeners = new Set<() => void>();
 
   constructor(
-    private readonly nodeId: string,
+    private readonly documentId: string,
     private readonly browser: Browser,
     private readonly onChange: () => void,
     private readonly onSaved: () => void,
+    private readonly onCounts: () => void,
   ) {
     this.view = {
       ...LOADING,
       pull: () => this.opened.then(() => this.engine.pull()),
-      flush: () => this.opened.then(() => this.engine.flush()),
+      flush: (options) => {
+        if (options?.manual) {
+          this.manual = true;
+          this.refresh();
+        }
+        return this.opened.then(() => this.engine.flush());
+      },
     };
-    this.key = `${nodeId} ${this.doc.clientID}`;
+    this.key = `${documentId} ${this.doc.clientID}`;
     // Both listen before the local copy does: if storing throws, the edit must already be counted.
-    this.engine = new SyncEngine(this.doc, (request, closing) => browser.send(nodeId, request, closing));
+    this.engine = new SyncEngine(this.doc, (request, closing) => browser.send(documentId, request, closing));
     this.doc.on("update", this.onUpdate);
     this.engine.subscribe(this.refresh);
-    this.channel = browser.openChannel(nodeId, this.receive);
+    this.channel = browser.openChannel(documentId, this.receive);
     this.opened = this.open();
   }
 
@@ -164,6 +195,19 @@ class Session {
 
   get idle() {
     return this.users === 0 && this.localSettled && !this.unconfirmed;
+  }
+
+  get report() {
+    return this.engine.report;
+  }
+
+  get stats() {
+    return this.ready ? this.counter.stats : null;
+  }
+
+  /** Before the server's first answer, words are measured against the text as it was opened. */
+  get unsavedWords() {
+    return this.ready ? this.counter.stats.words - (this.engine.wordCount ?? this.wordsAtStart) : 0;
   }
 
   get text() {
@@ -205,16 +249,17 @@ class Session {
     this.engine.destroy();
     this.channel.close();
     this.local?.close();
+    this.counter.destroy();
     this.doc.destroy();
   }
 
   private async open() {
     // Read before the text, so that a mark cleared later never stands for text we did not load.
     const all = await this.browser.marks.all().catch(() => new Map<string, number>());
-    const left = [...all].filter(([key]) => nodeOf(key) === this.nodeId);
+    const left = [...all].filter(([key]) => draftOf(key) === this.documentId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      this.local = this.browser.openLocal(this.nodeId, this.doc);
+      this.local = this.browser.openLocal(this.documentId, this.doc);
       const late = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("The local copy did not open.")), LOCAL_TIMEOUT);
       });
@@ -228,12 +273,14 @@ class Session {
       clearTimeout(timer);
     }
     this.localSettled = true;
+    this.wordsAtStart = this.counter.stats.words;
     this.channel.post({ type: "hello", vector: Y.encodeStateVector(this.doc) });
     this.engine.start();
     this.refresh();
   }
 
   private onUpdate = (update: Uint8Array, origin: unknown) => {
+    this.onCounts();
     const isLocalCopy = this.local !== null && origin === this.local.origin;
     if (origin !== OTHER_WINDOW && !isLocalCopy) {
       this.channel.post({ type: "update", update, confirmed: origin === SERVER });
@@ -241,8 +288,24 @@ class Session {
     if (origin === SERVER || isLocalCopy) return;
 
     this.edits++;
+    this.manual = false;
+    const first = this.marks.length === 0;
     this.marks = [...this.marks.filter(([key]) => key !== this.key), [this.key, this.edits]];
+    if (first) this.refresh();
     if (!this.storing) this.store();
+  };
+
+  /** For the button next to "Save failed". The wait that follows a failure is skipped. */
+  private retry = () => {
+    this.retrying = true;
+    this.manual = true;
+    this.refresh();
+    (this.engine.dirty ? this.engine.flush() : this.engine.pull())
+      .catch(() => {})
+      .finally(() => {
+        this.retrying = false;
+        this.refresh();
+      });
   };
 
   /**
@@ -298,25 +361,51 @@ class Session {
     }
     const hasText = Y.encodeStateVector(this.doc).length > 1;
     this.ready ||= this.localSettled && (hasText || this.engine.answered);
-    const next = { ...this.view, ...this.describe() };
-    if ((Object.keys(next) as (keyof DocumentView)[]).some((field) => next[field] !== this.view[field])) {
+    const save = this.describeSave();
+    const next = { ...this.view, ...this.describe(), save: same(save, this.view.save) ? this.view.save : save };
+    if (!same(next, this.view)) {
       this.view = next;
       this.listeners.forEach((listener) => listener());
     }
+    this.onCounts();
     this.onChange();
   };
 
-  private describe(): Omit<DocumentView, "pull" | "flush"> {
-    const { saveState, error, wordCount, projectWordCount } = this.engine;
-    const counts = { wordCount, projectWordCount };
-    if (!this.ready) {
-      if (!error) return { doc: null, saveState: "loading", error: null, ...counts };
-      return { doc: null, saveState, error: saveState === "offline" ? NOT_STORED : error, ...counts };
+  private describeSave(): SaveInfo {
+    const { engine, broken } = this;
+    const phase = this.phase();
+    const info = { phase, savedAt: engine.savedAt, manual: phase === "saved" && this.manual, onRetry: this.retry };
+    if (phase === "failed") {
+      const error = broken && engine.dirty ? `${ONLY_HERE} ${engine.error}` : engine.code === "offline" ? KEPT : engine.error;
+      return { ...info, error, warning: null };
     }
-    if (!this.broken) return { doc: this.doc, saveState, error, ...counts };
+    let warning = broken ? SERVER_ONLY : null;
+    if (engine.error && !this.retrying) {
+      if (!this.ready) warning = engine.code === "offline" ? NOT_STORED : engine.error;
+      else if (!broken) warning = engine.code === "unauthorized" ? engine.error : NOTHING_UNSENT;
+    }
+    return { ...info, error: null, warning };
+  }
+
+  private phase(): SavePhase {
+    const { engine } = this;
+    // The engine also sends what it finds on opening. That is not the writer's doing, unless a mark was left.
+    const unsent = engine.dirty && (engine.answered || this.marks.length > 0);
+    if (engine.error && (unsent || engine.refused)) return this.retrying ? "saving" : "failed";
+    if (!this.ready || (!engine.answered && !unsent)) return "loading";
+    if (!unsent) return "saved";
+    return engine.sending ? "saving" : "unsaved";
+  }
+
+  private describe(): Omit<DocumentView, "save" | "pull" | "flush"> {
+    const { code, error, deleted, wordCount, projectWordCount } = this.engine;
+    const counts = { deleted, wordCount, projectWordCount };
+    if (!this.ready) {
+      return { doc: null, error: error && code === "offline" ? NOT_STORED : error, ...counts };
+    }
+    if (!this.broken) return { doc: this.doc, error, ...counts };
     return {
       doc: this.doc,
-      saveState: "error",
       error: error && this.engine.dirty ? `${ONLY_HERE} ${error}` : SERVER_ONLY,
       ...counts,
     };
@@ -328,6 +417,11 @@ export class Sessions {
   private readonly live = new Map<string, Session>();
   private readonly saveListeners = new Set<() => void>();
   private untold = false;
+  private readonly countListeners = new Set<() => void>();
+  /** The books on the page that ask for today's words, newest last. */
+  private readonly projects: string[] = [];
+  /** The newest answer about today for each book, and under null the one for all books. */
+  private readonly days = new Map<string | null, DayReport>();
 
   constructor(private readonly browser: Browser) {
     setInterval(() => {
@@ -335,20 +429,77 @@ export class Sessions {
     }, POLL);
   }
 
-  view(nodeId: string): DocumentView {
-    return this.live.get(nodeId)?.view ?? LOADING;
+  view(documentId: string): DocumentView {
+    return this.live.get(documentId)?.view ?? LOADING;
   }
 
   /** Returns the function that leaves the chapter. */
-  open(nodeId: string, onChange: () => void): () => void {
-    const session = this.session(nodeId);
+  open(documentId: string, onChange: () => void): () => void {
+    const { session, leave } = this.enter(documentId);
     const unsubscribe = session.subscribe(onChange);
-    session.users++;
+    session.shown++;
+    this.countsChanged();
     return () => {
       unsubscribe();
-      session.users--;
-      this.closeSoon(nodeId, session);
+      session.shown--;
+      leave();
     };
+  }
+
+  stats(documentId: string) {
+    return this.live.get(documentId)?.stats ?? null;
+  }
+
+  unsavedWords(documentId: string) {
+    return this.live.get(documentId)?.unsavedWords ?? 0;
+  }
+
+  /** Today's words in one book, or in all for null, as far as the server has said and with what it does not have yet. */
+  today(projectId: string | null): number | null {
+    const heard = this.days.get(projectId);
+    if (!heard) return null;
+    let words = heard.day !== localDay() ? 0 : projectId === null ? heard.all : heard.project;
+    for (const session of this.live.values()) {
+      if (projectId === null || session.projectId === projectId) words += Math.max(0, session.unsavedWords);
+    }
+    return words;
+  }
+
+  /**
+   * Calls back whenever a number above may have changed, which is on every key. A draft does not say which book it is
+   * from, so those on the page while `projectId` is asked about are taken as that book's.
+   */
+  onCounts(listener: () => void, projectId: string | null = null): () => void {
+    // Wrapped, so that one listener may be passed twice.
+    const call = () => listener();
+    this.countListeners.add(call);
+    if (projectId !== null) {
+      this.projects.push(projectId);
+      this.countsChanged();
+    }
+    return () => {
+      this.countListeners.delete(call);
+      if (projectId !== null) this.projects.splice(this.projects.lastIndexOf(projectId), 1);
+    };
+  }
+
+  private countsChanged = () => {
+    const project = this.projects.at(-1) ?? null;
+    for (const session of this.live.values()) {
+      if (session.shown > 0) session.projectId ??= project;
+      if (!session.report) continue;
+      this.hear(null, session.report);
+      if (session.projectId !== null) this.hear(session.projectId, session.report);
+    }
+    this.countListeners.forEach((listener) => listener());
+  };
+
+  private hear(projectId: string | null, report: DayReport) {
+    const last = this.days.get(projectId);
+    if (last && report.heardAt < last.heardAt) return;
+    // Two answers were under way at once: the one that knows the later save is right.
+    if (last && report.askedAt < last.heardAt && report.savedAt < last.savedAt) return;
+    this.days.set(projectId, report);
   }
 
   /** The page has focus or is visible again, or the network is back. */
@@ -358,6 +509,12 @@ export class Sessions {
 
   hide() {
     this.live.forEach((session) => session.hide());
+  }
+
+  /** How saving goes for the other drafts that have text the server does not. `onCounts` tells of changes. */
+  unsent(besides: string | null): SaveInfo[] {
+    const others = [...this.live].filter(([id, { view }]) => id !== besides && ["unsaved", "saving", "failed"].includes(view.save.phase));
+    return others.map(([, { view }]) => view.save);
   }
 
   atRisk() {
@@ -375,16 +532,16 @@ export class Sessions {
 
   /** Deletes a chapter the server does not have only if `discard` holds it with the text it has now. */
   async clearLocal(discard: OnlyCopy[] = []) {
-    await this.withOnlyCopies(async (only, nodeIds) => {
+    await this.withOnlyCopies(async (only, documentIds) => {
       if (await this.unsavedBesides(new Set(only.keys()))) throw new Error(UNCONFIRMED);
       const marks = await this.browser.marks.all();
       // Compared last, with nothing to wait for before the deletion starts.
       const given = new Map(discard.map(({ nodeId, text }) => [nodeId, text]));
-      const kept = [...only].filter(([nodeId, session]) => given.get(nodeId) !== session.text);
+      const kept = [...only].filter(([documentId, session]) => given.get(documentId) !== session.text);
       if (kept.length > 0) throw new OnlyCopyError(kept.length);
       only.forEach((session) => session.forget());
-      await Promise.all(nodeIds.map((nodeId) => this.browser.deleteLocal(nodeId)));
-      await this.browser.marks.clear([...marks].filter(([key]) => only.has(nodeOf(key))));
+      await Promise.all(documentIds.map((documentId) => this.browser.deleteLocal(documentId)));
+      await this.browser.marks.clear([...marks].filter(([key]) => only.has(draftOf(key))));
     });
   }
 
@@ -408,10 +565,10 @@ export class Sessions {
 
   async syncLeftovers() {
     const marks = await this.browser.marks.all().catch(() => new Map<string, number>());
-    for (const nodeId of new Set([...marks.keys()].map(nodeOf))) {
-      const { leave } = this.enter(nodeId);
+    for (const documentId of new Set([...marks.keys()].map(draftOf))) {
+      const { leave } = this.enter(documentId);
       // After a failure the session keeps trying by itself.
-      await this.view(nodeId)
+      await this.view(documentId)
         .flush()
         .catch(() => {});
       leave();
@@ -422,14 +579,14 @@ export class Sessions {
    * Sends every copy once more, marked or not: the server may have been restored from a backup, or a crash may have
    * kept a mark from being written. The chapters it turns out not to have stay open while `act` runs.
    */
-  private async withOnlyCopies<T>(act: (only: Map<string, Session>, nodeIds: string[]) => Promise<T>): Promise<T> {
-    const marked = [...(await this.browser.marks.all()).keys()].map(nodeOf);
-    const nodeIds = [...new Set([...(await this.browser.localNodeIds()), ...marked])];
+  private async withOnlyCopies<T>(act: (only: Map<string, Session>, documentIds: string[]) => Promise<T>): Promise<T> {
+    const marked = [...(await this.browser.marks.all()).keys()].map(draftOf);
+    const documentIds = [...new Set([...(await this.browser.localDocumentIds()), ...marked])];
     const only = new Map<string, Session>();
     const leaves: (() => void)[] = [];
     try {
-      for (const nodeId of nodeIds) {
-        const { session, leave } = this.enter(nodeId);
+      for (const documentId of documentIds) {
+        const { session, leave } = this.enter(documentId);
         try {
           await session.opened;
           if (!session.loaded) throw new Error(UNREADABLE);
@@ -440,54 +597,61 @@ export class Sessions {
           if (!session.loaded) throw error;
           if (!(error instanceof ApiError && error.code === "not_found")) throw new Error(UNCONFIRMED);
           if (!session.empty) {
-            only.set(nodeId, session);
-            leaves.push(this.enter(nodeId).leave);
+            only.set(documentId, session);
+            leaves.push(this.enter(documentId).leave);
           }
         } finally {
           leave();
         }
       }
-      return await act(only, nodeIds);
+      return await act(only, documentIds);
     } finally {
       leaves.forEach((leave) => leave());
     }
   }
 
-  private async unsavedBesides(nodeIds: Set<string>) {
-    if ([...this.live].some(([nodeId, session]) => session.unconfirmed && !nodeIds.has(nodeId))) return true;
+  private async unsavedBesides(documentIds: Set<string>) {
+    if ([...this.live].some(([documentId, session]) => session.unconfirmed && !documentIds.has(documentId))) return true;
     try {
-      return [...(await this.browser.marks.all()).keys()].some((key) => !nodeIds.has(nodeOf(key)));
+      return [...(await this.browser.marks.all()).keys()].some((key) => !documentIds.has(draftOf(key)));
     } catch {
       return true;
     }
   }
 
-  private enter(nodeId: string) {
-    const leave = this.open(nodeId, () => {});
-    return { session: this.session(nodeId), leave };
+  private enter(documentId: string) {
+    const session = this.session(documentId);
+    session.users++;
+    const leave = () => {
+      session.users--;
+      this.closeSoon(documentId, session);
+    };
+    return { session, leave };
   }
 
-  private session(nodeId: string) {
-    let session = this.live.get(nodeId);
+  private session(documentId: string) {
+    let session = this.live.get(documentId);
     if (!session) {
       const made: Session = new Session(
-        nodeId,
+        documentId,
         this.browser,
-        () => this.closeSoon(nodeId, made),
+        () => this.closeSoon(documentId, made),
         this.textSaved,
+        this.countsChanged,
       );
       session = made;
-      this.live.set(nodeId, session);
+      this.live.set(documentId, session);
     }
     return session;
   }
 
-  private closeSoon(nodeId: string, session: Session) {
+  private closeSoon(documentId: string, session: Session) {
     if (!session.idle) return;
     setTimeout(() => {
-      if (!session.idle || this.live.get(nodeId) !== session) return;
-      this.live.delete(nodeId);
+      if (!session.idle || this.live.get(documentId) !== session) return;
+      this.live.delete(documentId);
       session.close();
+      this.countsChanged();
     }, LINGER);
   }
 }

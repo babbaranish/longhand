@@ -1,15 +1,17 @@
 import { matches, type KeyPress } from "@/lib/editor/shortcuts";
-import type { SaveState } from "@/lib/manuscript/use-document";
+import type { SaveInfo, SavePhase } from "@/lib/save-info";
 import { SHORTCUT_ACTIONS, TOOL_PANELS, type ShortcutAction, type ToolPanel } from "@/lib/types";
 
 /** How the desk is arranged on this device. */
 export interface Layout {
   chapters: boolean;
-  panel: ToolPanel | null;
-  lastPanel: ToolPanel;
+  panel: Panel | null;
+  lastPanel: Panel;
 }
 
-const isPanel = (value: unknown): value is ToolPanel => (TOOL_PANELS as readonly unknown[]).includes(value);
+/** The outline is listed with the tools but opens in the page's place. */
+export type Panel = Exclude<ToolPanel, "outline">;
+const isPanel = (value: unknown): value is Panel => value !== "outline" && (TOOL_PANELS as readonly unknown[]).includes(value);
 
 export function readLayout(text: string | null): Layout {
   let saved: Partial<Record<keyof Layout, unknown>> | null = null;
@@ -25,16 +27,26 @@ export function readLayout(text: string | null): Layout {
   };
 }
 
-export const OFFLINE = "Saved on this device, will sync when you are back online";
-export const PROBLEM = "Problem saving";
+const FURTHEST: SavePhase[] = ["idle", "loading", "saved", "saving", "unsaved", "failed"];
 
-/** What a screen reader hears. Ordinary saving is silent: it happens every few seconds. */
-export function spoken(trouble: boolean, state: SaveState, error: string | null): { trouble: boolean; say: string | null } {
-  if (state === "offline") return { trouble: true, say: `${OFFLINE}.` };
-  if (state === "error") return { trouble: true, say: `${PROBLEM}. ${error ?? ""}`.trim() };
-  if (state === "saved" && trouble) return { trouble: false, say: "Everything is saved again." };
-  return { trouble, say: null };
+/** One state for two things that are saved apart: the one that is further from safe. */
+export function joinSaves(a: SaveInfo, b: SaveInfo): SaveInfo {
+  const phase = FURTHEST[Math.max(FURTHEST.indexOf(a.phase), FURTHEST.indexOf(b.phase))];
+  const there = [a, b].filter((info) => info.phase === phase);
+  const retries = there.flatMap((info) => info.onRetry ?? []);
+  return {
+    phase,
+    savedAt: there.reduce<string | null>((last, { savedAt }) => (savedAt && (!last || savedAt > last) ? savedAt : last), null),
+    manual: there.some((info) => info.manual),
+    error: there.find((info) => info.error)?.error ?? null,
+    // Until there is text, the page itself says what is wrong with it.
+    warning: [a, b].find((info) => info.warning && info.phase !== "loading")?.warning ?? null,
+    onRetry: retries.length ? () => retries.forEach((retry) => retry()) : undefined,
+  };
 }
+
+/** Opens the outline and goes back. Not one of the writer's own shortcuts, which win when they use the same keys. */
+export const OUTLINE_KEYS = "Mod-Alt-o";
 
 export function shortcutFor(
   event: KeyPress, shortcuts: Record<ShortcutAction, string>, inText: boolean, mac?: boolean,

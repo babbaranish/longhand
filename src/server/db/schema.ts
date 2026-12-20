@@ -12,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
@@ -20,11 +21,15 @@ import type {
   EntryData,
   EntryKind,
   FrontMatter,
+  GoalKind,
   NodeKind,
+  NodeStatus,
   Preferences,
   ProjectStatus,
   ProjectType,
   Section,
+  TransferKind,
+  TransferStatus,
   VersionKind,
 } from "@/lib/types";
 import { user } from "./auth-schema";
@@ -62,6 +67,7 @@ export const projects = pgTable(
       onDelete: "set null",
     }),
     frontMatter: jsonb("front_matter").$type<FrontMatter>().notNull().default({}),
+    sourceId: uuid("source_id"),
     lastOpenedAt: at("last_opened_at"),
     archivedAt: at("archived_at"),
     deletedAt: at("deleted_at"),
@@ -85,6 +91,8 @@ export const nodes = pgTable(
     kind: text("kind").$type<NodeKind>().notNull(),
     title: text("title").notNull().default(""),
     description: text("description").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    status: text("status").$type<NodeStatus>(),
     position: integer("position").notNull(),
     wordCount: integer("word_count").notNull().default(0),
     deletedAt: at("deleted_at"),
@@ -97,30 +105,44 @@ export const nodes = pgTable(
   ],
 );
 
-export const documents = pgTable("documents", {
-  nodeId: uuid("node_id")
-    .primaryKey()
-    .references(() => nodes.id, { onDelete: "cascade" }),
-  state: bytea("state").notNull(),
-  plainText: text("plain_text").notNull().default(""),
-  revision: integer("revision").notNull().default(0),
-  updatedAt: at("updated_at").notNull().defaultNow(),
-});
-
-export const documentVersions = pgTable(
-  "document_versions",
+/** The drafts of a chapter, scene or page. The first draft has the id of its node. */
+export const documents = pgTable(
+  "documents",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     nodeId: uuid("node_id")
       .notNull()
       .references(() => nodes.id, { onDelete: "cascade" }),
+    name: text("name").notNull().default("First draft"),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    state: bytea("state").notNull(),
+    plainText: text("plain_text").notNull().default(""),
+    wordCount: integer("word_count").notNull().default(0),
+    revision: integer("revision").notNull().default(0),
+    deletedAt: at("deleted_at"),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("documents_node_idx").on(t.nodeId),
+    uniqueIndex("documents_primary_unique").on(t.nodeId).where(sql`${t.isPrimary}`),
+  ],
+);
+
+export const documentVersions = pgTable(
+  "document_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
     kind: text("kind").$type<VersionKind>().notNull(),
     name: text("name"),
     state: bytea("state").notNull(),
     wordCount: integer("word_count").notNull(),
     createdAt: at("created_at").notNull().defaultNow(),
   },
-  (t) => [index("versions_node_created_idx").on(t.nodeId, t.createdAt)],
+  (t) => [index("versions_document_created_idx").on(t.documentId, t.createdAt)],
 );
 
 export const entries = pgTable(
@@ -195,6 +217,63 @@ export const writingDays = pgTable(
     primaryKey({ columns: [t.userId, t.day, t.projectId] }),
     index("writing_days_project_idx").on(t.projectId),
   ],
+);
+
+export const goals = pgTable(
+  "goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    nodeId: uuid("node_id").references(() => nodes.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<GoalKind>().notNull(),
+    title: text("title").notNull().default(""),
+    targetWords: integer("target_words"),
+    dueOn: date("due_on", { mode: "string" }),
+    pausedAt: at("paused_at"),
+    completedAt: at("completed_at"),
+    deletedAt: at("deleted_at"),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("goals_user_idx").on(t.userId),
+    index("goals_project_idx").on(t.projectId),
+    index("goals_node_idx").on(t.nodeId),
+    uniqueIndex("goals_book_unique").on(t.projectId).where(sql`${t.kind} = 'book' and ${t.deletedAt} is null`),
+  ],
+);
+
+/** The Google Drive folder a writer saves copies to. */
+export const driveFolders = pgTable("drive_folders", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  folderId: text("folder_id").notNull(),
+  scriptUrl: text("script_url"),
+  secret: text("secret").notNull(),
+  checkedAt: at("checked_at"),
+  createdAt: at("created_at").notNull().defaultNow(),
+});
+
+export const transfers = pgTable(
+  "transfers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    kind: text("kind").$type<TransferKind>().notNull(),
+    status: text("status").$type<TransferStatus>().notNull().default("running"),
+    fileName: text("file_name").notNull(),
+    driveFileId: text("drive_file_id"),
+    bytesTotal: integer("bytes_total"),
+    bytesDone: integer("bytes_done").notNull().default(0),
+    error: text("error"),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+    finishedAt: at("finished_at"),
+  },
+  (t) => [index("transfers_user_created_idx").on(t.userId, t.createdAt), index("transfers_project_idx").on(t.projectId)],
 );
 
 export const preferences = pgTable("preferences", {

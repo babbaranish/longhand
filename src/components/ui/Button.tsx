@@ -20,8 +20,8 @@ const variants: Record<Variant, string> = {
 };
 
 const sizes: Record<Size, string> = {
-  md: "h-9 px-3.5 text-sm max-md:h-11",
-  sm: "h-7 px-2.5 text-xs max-md:h-11",
+  md: "h-9 px-3.5 text-sm touch:h-11",
+  sm: "h-7 px-2.5 text-xs touch:h-11 touch:min-w-11",
 };
 
 // Busy keeps focus on the button, unlike `disabled`, and blocks the click and any form submit.

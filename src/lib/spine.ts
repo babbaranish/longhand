@@ -32,8 +32,14 @@ const BANDS = 62;
 /** Wrapped lines rarely fill up, so count on this share of each. */
 const FILL = 0.88;
 
-/** Literata averages half an em per letter. Chinese, Japanese and Korean characters are a full em. */
-const emsOf = (text: string) => text.replace(/[\u1100-\uffdc]/g, "xx").length / 2;
+/** Chinese, Japanese and Korean characters. */
+const WIDE = /[\u1100-\u11ff\u2e80-\uffdc]/g;
+
+/** Literata averages half an em per letter. Wide characters are a full em. */
+const emsOf = (text: string) => text.replace(WIDE, "xx").length / 2;
+
+/** Wide characters stay upright on a spine. Any other title turns as a whole, or its curly quotes would stand apart. */
+export const standsUpright = (title: string) => title.search(WIDE) >= 0;
 
 /**
  * The largest title that fits the spine, on as many lines as its thickness allows.

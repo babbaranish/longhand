@@ -39,10 +39,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("search and replace", () => {
     first = (await chapter("First")).id;
     second = (await chapter("Second")).id;
     await db().transaction((tx) =>
-      writeState(tx, { userId, nodeId: first, projectId, state: stateOf("The cat sat.", "Another cat."), day: DAY }),
+      writeState(tx, { userId, documentId: first, state: stateOf("The cat sat.", "Another cat."), day: DAY }),
     );
     await db().transaction((tx) =>
-      writeState(tx, { userId, nodeId: second, projectId, state: stateOf("No match here."), day: DAY }),
+      writeState(tx, { userId, documentId: second, state: stateOf("No match here."), day: DAY }),
     );
   });
 
@@ -66,7 +66,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("search and replace", () => {
       day: DAY,
     });
     expect(result).toEqual({ changes: 2, nodeIds: [first] });
-    const versions = await db().select().from(documentVersions).where(eq(documentVersions.nodeId, first));
+    const versions = await db().select().from(documentVersions).where(eq(documentVersions.documentId, first));
     expect(versions.map((version) => version.kind)).toContain("before_replace");
     expect(await searchProject(userId, projectId, { query: "dog", ...options })).toHaveLength(1);
   });

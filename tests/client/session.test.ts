@@ -57,25 +57,25 @@ describe("opening", () => {
       return merge();
     };
     const { view } = await opened();
-    expect(view()).toMatchObject({ doc: null, saveState: "loading", error: null });
+    expect(view()).toMatchObject({ doc: null, save: { phase: "loading" }, error: null });
     held.open();
     await wait(0);
     expect(textOf(view().doc!)).toBe("server text");
-    expect(view()).toMatchObject({ saveState: "saved", wordCount: 2, projectWordCount: 100 });
+    expect(view()).toMatchObject({ save: { phase: "saved" }, wordCount: 2, projectWordCount: 100 });
   });
 
   it("opens from the browser's copy while offline", async () => {
     await crashWith("written earlier");
     const { view, doc } = await opened();
     expect(textOf(doc())).toBe("written earlier");
-    expect(view().saveState).toBe("offline");
+    expect(view().save.phase).toBe("failed");
   });
 
   it("says so, and shows no page, when neither copy can be had", async () => {
     server.intercept = offline;
     const { view } = await opened();
     expect(view().doc).toBeNull();
-    expect(view().saveState).toBe("offline");
+    expect(view().save.phase).toBe("loading");
     expect(view().error).toMatch(/isn't stored in this browser/);
     server.intercept = null;
     await wait(1_000);
@@ -87,6 +87,19 @@ describe("opening", () => {
     const { view } = await opened();
     expect(view()).toBe(view());
   });
+
+  it("says that the draft was deleted elsewhere while its text is still stored, until it is back", async () => {
+    const { view, doc } = await opened();
+    expect(view().deleted).toBe(false);
+    server.intercept = (merge) => ({ ...merge(), deleted: true });
+    type(doc(), "x");
+    await wait(5_000);
+    expect(server.text).toBe("x");
+    expect(view()).toMatchObject({ deleted: true, save: { phase: "saved" } });
+    server.intercept = null;
+    await view().pull();
+    expect(view().deleted).toBe(false);
+  });
 });
 
 describe("browser storage trouble", () => {
@@ -94,24 +107,24 @@ describe("browser storage trouble", () => {
     profile.storage = storage;
     const { view, doc } = await opened();
     await wait(5_000);
-    expect(view().saveState).toBe("error");
+    expect(view().save).toMatchObject({ phase: "saved", warning: expect.stringMatching(/only being saved on the server/) });
     expect(view().error).toMatch(/only being saved on the server/);
     type(doc(), "x");
     await wait(5_000);
     expect(server.text).toBe("x");
-    expect(view().saveState).toBe("error");
+    expect(view().save).toMatchObject({ phase: "saved", warning: expect.stringMatching(/only being saved on the server/) });
   });
 
   it("notices when a later write fails", async () => {
     const { sessions, view, doc } = await opened();
     type(doc(), "fine ");
     await wait(800);
-    expect(view().saveState).toBe("saved");
+    expect(view().save.phase).toBe("saved");
     profile.diskFull = true;
     server.intercept = offline;
     type(doc(), "not fine");
     await wait(0);
-    expect(view().saveState).toBe("error");
+    expect(view().save).toMatchObject({ phase: "unsaved", warning: expect.stringMatching(/only being saved on the server/) });
     await wait(800);
     expect(view().error).toMatch(/only in this tab/);
     expect(sessions.atRisk()).toBe(true);
@@ -132,7 +145,7 @@ describe("browser storage trouble", () => {
     profile.diskFull = false;
     await wait(5_000);
     expect(sessions.atRisk()).toBe(false);
-    expect(view().saveState).toBe("offline");
+    expect(view().save.phase).toBe("failed");
     expect(profile.marks.size).toBe(1);
   });
 
@@ -331,7 +344,7 @@ describe("after a crash", () => {
     await wait(0);
     held.open();
     await wait(0);
-    expect(b.view().saveState).toBe("saved");
+    expect(b.view().save.phase).toBe("saved");
     expect(profile.marks.size).toBe(1);
   });
 });
@@ -529,10 +542,10 @@ describe("two windows", () => {
     server.intercept = offline;
     type(a.doc(), "x");
     await wait(0);
-    expect(b.view().saveState).toBe("saving");
+    expect(b.view().save.phase).toBe("unsaved");
     server.intercept = null;
     await wait(800);
-    expect([a.view().saveState, b.view().saveState]).toEqual(["saved", "saved"]);
+    expect([a.view().save.phase, b.view().save.phase]).toEqual(["saved", "saved"]);
     server.requests.length = 0;
     await wait(20_000);
     expect(server.requests).toHaveLength(0);
@@ -568,7 +581,7 @@ describe("two windows", () => {
       expect(server.received("IN WINDOW B")).toBe(true);
       expect(paragraphs(a.doc())).toEqual(paragraphs(server.doc));
       expect(paragraphs(b.doc())).toEqual(paragraphs(server.doc));
-      expect(b.view().saveState).toBe("saved");
+      expect(b.view().save.phase).toBe("saved");
     });
 
     it("sends the words when the removal crosses them on the way", async () => {
@@ -628,7 +641,7 @@ describe("two windows", () => {
     await a.view().pull();
     await wait(0);
     expect(textOf(b.doc())).toBe("from the iPad");
-    expect(b.view().saveState).toBe("saved");
+    expect(b.view().save.phase).toBe("saved");
   });
 });
 
@@ -665,5 +678,145 @@ describe("page events", () => {
     await wait(0);
     expect(closing).toEqual(["n1"]);
     expect(server.text).toBe("last words");
+  });
+});
+
+describe("save status", () => {
+  const phases = (view: () => { save: { phase: string } }, changes: ReturnType<typeof vi.fn>) => {
+    const seen: string[] = [];
+    changes.mockImplementation(() => {
+      if (seen.at(-1) !== view().save.phase) seen.push(view().save.phase);
+    });
+    return seen;
+  };
+
+  it("never says saving while a chapter opens, and then gives the server's time", async () => {
+    server.savedAt = "2026-01-02T03:04:05.000Z";
+    type(server.doc, "text");
+    const sessions = new Sessions(profile.window());
+    const { view, changes } = open(sessions);
+    const seen = phases(view, changes);
+    await wait(0);
+    expect(seen).toEqual(["loading", "saved"]);
+    expect(view().save).toMatchObject({ savedAt: "2026-01-02T03:04:05.000Z", manual: false, error: null, warning: null });
+  });
+
+  it("goes from unsaved to saving only when the request starts, and to saved when the server confirms", async () => {
+    const { view, doc, changes } = await opened();
+    const held = gate();
+    server.intercept = async (merge) => {
+      const answer = merge();
+      await held.passed;
+      return answer;
+    };
+    const seen = phases(view, changes);
+    type(doc(), "a");
+    await wait(799);
+    expect(seen).toEqual(["unsaved"]);
+    await wait(1);
+    expect(seen).toEqual(["unsaved", "saving"]);
+    type(doc(), "b");
+    await wait(0);
+    expect(view().save.phase).toBe("saving");
+    held.open();
+    await wait(0);
+    expect(view().save.phase).toBe("unsaved");
+    await wait(800);
+    expect(seen).toEqual(["unsaved", "saving", "unsaved", "saving", "saved"]);
+    expect(view().save.savedAt).toBe(server.savedAt);
+  });
+
+  it("says nothing about saving for a poll", async () => {
+    const { view, changes } = await opened();
+    const seen = phases(view, changes);
+    await wait(60_000);
+    expect(seen).toEqual([]);
+  });
+
+  it("calls a save the writer asked for manual until the next edit", async () => {
+    const { view, doc } = await opened();
+    type(doc(), "a");
+    await view().flush({ manual: true });
+    expect(view().save).toMatchObject({ phase: "saved", manual: true });
+    await view().flush();
+    expect(view().save.manual).toBe(true);
+    type(doc(), "b");
+    await wait(800);
+    expect(view().save).toMatchObject({ phase: "saved", manual: false });
+    // Nothing is left to send, but the writer asked and everything is saved.
+    await view().flush({ manual: true });
+    expect(view().save).toMatchObject({ phase: "saved", manual: true });
+  });
+
+  it("says the words are kept here when the server can't be reached, and sends them at once on retry", async () => {
+    const { view, doc, changes } = await opened();
+    server.intercept = offline;
+    type(doc(), "words");
+    await wait(800);
+    expect(view().save).toMatchObject({ phase: "failed", error: expect.stringMatching(/kept in this browser/) });
+
+    // Trying again by itself changes nothing on the page.
+    const seen = phases(view, changes);
+    await wait(10_000);
+    expect(seen).toEqual([]);
+
+    view().save.onRetry!();
+    expect(view().save).toMatchObject({ phase: "saving", error: null });
+    await wait(0);
+    expect(view().save.phase).toBe("failed");
+    server.intercept = null;
+    view().save.onRetry!();
+    await wait(0);
+    expect(view().save).toMatchObject({ phase: "saved", manual: true, error: null });
+    expect(server.text).toBe("words");
+  });
+
+  it("does not call it a failed save when only fetching fails", async () => {
+    const { view, doc } = await opened();
+    server.intercept = offline;
+    await wait(30_000);
+    expect(view().save).toMatchObject({ phase: "saved", error: null, warning: expect.stringMatching(/keep writing/) });
+    type(doc(), "a");
+    expect(view().save).toMatchObject({ phase: "failed", warning: null });
+  });
+
+  it("offers words left by a crash as unsaved, and counts them as saved only once they are sent", async () => {
+    await crashWith("left");
+    const { view } = await opened();
+    expect(view().save.phase).toBe("failed");
+    server.intercept = null;
+    await wait(1_000);
+    expect(view().save.phase).toBe("saved");
+  });
+
+  it("warns, but does not call it failed, when only the browser can't store the text", async () => {
+    profile.diskFull = true;
+    const { view, doc } = await opened();
+    type(doc(), "a");
+    await wait(800);
+    expect(view().save).toMatchObject({ phase: "saved", error: null, warning: expect.stringMatching(/only being saved on the server/) });
+
+    server.intercept = offline;
+    type(doc(), "b");
+    await wait(800);
+    expect(view().save.phase).toBe("failed");
+    expect(view().save.error).toMatch(/only in this tab/);
+    expect(view().save.error).not.toMatch(/kept in this browser/);
+  });
+
+  it("says failed when the server no longer has the chapter, although nothing is unsent", async () => {
+    const { view } = await opened();
+    server.intercept = () => {
+      throw new ApiError("not_found", "gone");
+    };
+    await wait(30_000);
+    expect(view().save).toMatchObject({ phase: "failed", error: expect.stringMatching(/copy it somewhere safe/) });
+  });
+
+  it("gives no reason to redraw when a poll brings nothing new", async () => {
+    const { view } = await opened();
+    const { save } = view();
+    await wait(30_000);
+    expect(view().save).toBe(save);
   });
 });

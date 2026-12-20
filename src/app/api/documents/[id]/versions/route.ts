@@ -5,7 +5,7 @@ import { createVersion, listVersions } from "@/server/services/versions";
 export const GET = withUser<{ id: string }>(({ userId, params }) => listVersions(userId, parse(uuid, params.id)));
 
 export const POST = withUser<{ id: string }>(async ({ userId, request, params }) => {
-  const nodeId = parse(uuid, params.id);
+  const documentId = parse(uuid, params.id);
   const { name } = await readJson(request, versionCreate);
-  return createVersion(userId, nodeId, name);
+  return createVersion(userId, documentId, name);
 });

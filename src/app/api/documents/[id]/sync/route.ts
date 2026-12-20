@@ -17,8 +17,8 @@ function decode(text: string): Uint8Array {
 }
 
 export const POST = withUser<{ id: string }>(async ({ userId, request, params }): Promise<SyncResponse> => {
-  const nodeId = parse(uuid, params.id);
+  const documentId = parse(uuid, params.id);
   const { update, stateVector, day } = await readJson(request, syncRequest, MAX_BODY_BYTES);
-  const result = await syncDocument(userId, nodeId, { update: decode(update), stateVector: decode(stateVector), day });
+  const result = await syncDocument(userId, documentId, { update: decode(update), stateVector: decode(stateVector), day });
   return { ...result, update: toBase64(result.update) };
 });

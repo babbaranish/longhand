@@ -7,6 +7,7 @@ import { type EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
+import { cardFor } from "@/lib/checks/extension";
 import { changes } from "@/lib/editor/changes";
 import { cleanComment, type Comment, COMMENTS_FIELD, MAX_QUOTE, type Places, putComment, readComments, removeComment } from "./comments";
 
@@ -35,6 +36,9 @@ interface CommentsState {
 type Meta = Partial<Pick<CommentsState, "comments" | "draft" | "activeId">>;
 
 const key = new PluginKey<CommentsState>("comments");
+
+/** Below this width the comments open in a drawer over the text, not beside it. The same as in Workspace.tsx. */
+const DRAWER = "(width < 64rem)";
 
 export const commentsState = (state: EditorState): CommentsState | undefined => key.getState(state);
 
@@ -178,7 +182,8 @@ export const CommentTools = Extension.create({
             const on = event.target instanceof Element && event.target.closest(".comment");
             const id = on ? commentAt(view.state, pos) : null;
             if (id !== key.getState(view.state)!.activeId) set(view, { activeId: id });
-            if (id) editor.emit("showComments", { id });
+            // A drawer would cover the correction that the same click opens, and so close it again.
+            if (id && !(cardFor(view, pos, event) && matchMedia(DRAWER).matches)) editor.emit("showComments", { id });
             return false;
           },
         },

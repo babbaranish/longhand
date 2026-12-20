@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test, type Api } from "./fixtures";
-import { manuscript, openBook, row, undoIn } from "./workspace";
+import { manuscript, openBook, openChapters, row, undoIn } from "./workspace";
 
 /** Chapters as the server has them, children after their parent. */
 async function order(api: Api, projectId: string) {
@@ -172,4 +172,51 @@ test("deleting can be undone, with the last words typed", async ({ page, api }) 
   await expect.poll(() => api.text(birch.id)).toBe("Last words.");
   await choose(page, /Birch, /, "Delete");
   await expectOrder(page, api, id, ["Ash", "Cedar"]);
+});
+
+test("chapters go into an act and out again, and a copy without a title keeps to its number", async ({ page, api }) => {
+  const id = await threeChapters(api);
+  await openBook(page, id);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Act", exact: true }).click();
+  await page.getByRole("textbox", { name: /^Title of / }).fill("Arrival");
+  await page.keyboard.press("Enter");
+  await choose(page, /Ash, /, /^Move into Act 1, Arrival/);
+  await choose(page, /Birch, /, /^Move into Act 1, Arrival/);
+  await expectOrder(page, api, id, ["Cedar", "Arrival", "  Ash", "  Birch"]);
+  await choose(page, /Ash, /, "Move out of act");
+  await expectOrder(page, api, id, ["Cedar", "Arrival", "  Birch", "Ash"]);
+
+  await row(page, /Ash, /).focus();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: /^Title of / }).fill("");
+  await page.keyboard.press("Enter");
+  await choose(page, /^Chapter 3/, "Duplicate");
+  await expect(row(page, /^Chapter 4/)).toBeVisible();
+  expect((await order(api, id)).slice(-2)).toEqual(["", ""]);
+});
+
+test("a long press on a phone drags a chapter in the drawer", async ({ openBrowser, api }) => {
+  const id = await threeChapters(api);
+  const phone = await openBrowser({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  const page = await phone.newPage();
+  await openBook(page, id);
+  await openChapters(page);
+  await page.waitForTimeout(400);
+  const from = (await row(page, /Cedar, /).boundingBox())!;
+  const to = (await row(page, /Ash, /).boundingBox())!;
+  const cdp = await phone.newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y = 0) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 120, y }] });
+  const start = from.y + from.height / 2;
+  await touch("touchStart", start);
+  await page.waitForTimeout(450);
+  for (let i = 1; i <= 10; i++) {
+    await touch("touchMove", start + ((to.y + 8 - start) * i) / 10);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(100);
+  await touch("touchEnd");
+  await expect.poll(() => order(api, id)).toEqual(["Cedar", "Ash", "Birch"]);
+  await expect.poll(() => shown(page)).toEqual(["Cedar", "Ash", "Birch"]);
 });

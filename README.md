@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/babbaranish/longhand/actions/workflows/ci.yml/badge.svg)](https://github.com/babbaranish/longhand/actions/workflows/ci.yml)
 
-A private place to write novels. It runs on your own computer, for one writer, and never sends your words anywhere.
+A private place to write novels. It runs on your own computer, for one writer. Your words stay there, unless you choose to save copies in your own Google Drive.
 
 ![The writing view in the light theme: chapters on the left, the page in the middle, and the tools on the right](docs/images/workspace-light.png)
 
@@ -10,17 +10,21 @@ A private place to write novels. It runs on your own computer, for one writer, a
 
 ## What it does
 
-- **A shelf of books.** Every project is a book whose spine gets thicker as you write.
-- **A calm page.** Parts, chapters and scenes on the left, your text in the middle, and nothing else when you turn on focus mode.
-- **Built to keep your text safe.** Each change is kept in your browser first, then on your computer. You can go on writing without a connection, and in two windows at once.
+- **A shelf of books.** Every project is a book whose spine gets thicker as you write. Give each one a status, from idea to completed, and search your library.
+- **A calm page.** Acts, parts, chapters and scenes on the left, your text in the middle, and nothing else when you turn on focus mode.
+- **Built to keep your text safe.** Each change is kept in your browser first, then on your computer. You can go on writing without a connection, and in two windows at once. The save status always says what is true: unsaved, saving, saved or failed.
+- **Several drafts per chapter.** Try another version of a chapter without losing the first, and compare two drafts side by side.
+- **An outline.** Plan your book with acts, parts, chapters, scenes and plot points, with room for notes.
 - **Versions.** Save a named version, look back at older ones, and restore any of them.
 - **Comments.** Highlight some text and leave yourself a comment on it.
-- **Characters and notes,** linked to the chapters they belong to.
+- **Characters and notes,** each with its own profile page, linked to the chapters they belong to.
 - **Search and replace** across the whole book.
 - **Writing checks.** Spelling, grammar and repeated words are underlined while you write. Click an underlined word to see suggestions. The checks panel also shows long sentences. Everything is checked on your own device, and your text only changes when you choose a suggestion.
-- **Goals.** Word targets, daily goals and streaks.
+- **Goals and live word counts.** Daily, weekly, monthly, chapter, book and milestone goals, with streaks. The counts change while you type.
+- **Import** Word (.docx), Markdown (.md), text (.txt) and Longhand files. You see what is in a file before anything is added.
 - **Export** to Word, to a typeset 6 by 9 inch PDF, and to plain text.
-- **Works on a phone,** over a private network.
+- **Backup to Google Drive,** if you want it, in a folder of your own. [How to set it up](docs/GOOGLE-DRIVE.md).
+- **Works on a phone and a tablet,** with a layout made for each, over a private network.
 
 ![A shelf with several books, their spines as thick as their word counts](docs/images/shelf-light.png)
 
@@ -67,7 +71,7 @@ Never run `docker compose down --volumes`, unless you want to delete all your wr
 
 ## Other ways to run it
 
-[The guide](docs/RUN-LOCALLY.md) has every step in plain words: running without Docker on a Mac, updating, backups, writing on your phone, removing everything, and what to do when something goes wrong.
+[The guide](docs/RUN-LOCALLY.md) has every step in plain words: running without Docker on a Mac, updating, backups, writing on your phone, removing everything, and what to do when something goes wrong. Backup to Google Drive has [its own guide](docs/GOOGLE-DRIVE.md).
 
 ## How your writing is kept safe
 
@@ -77,10 +81,11 @@ None of that helps when the disk breaks, so **make backups**:
 
 - **With Docker** you make them yourself, with [a few commands](docs/RUN-LOCALLY.md#back-up-with-docker). They are not encrypted.
 - **On a Mac without Docker** they are [encrypted and made every day](docs/RUN-LOCALLY.md#daily-backup-on-a-mac), once you turn that on.
+- **Both ways,** Settings can also give you one file with all your books, or save it in [your Google Drive](docs/GOOGLE-DRIVE.md). You press the button yourself, and these files are not encrypted.
 
 ## Security and privacy
 
-- Longhand only answers on your own computer. No accounts elsewhere, no tracking, no AI services. Once installed, it makes no connections to the internet.
+- Longhand only answers on your own computer. No accounts elsewhere, no tracking, no AI services. Once installed, it makes no connections to the internet, except to Google if you connect a Google Drive folder.
 - You sign in with a passkey. Recovery codes are the only other way in.
 - The app uses a database login that can only read and change rows.
 - The browser that makes your PDFs runs in its sandbox, with scripts and network access off.

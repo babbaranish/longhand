@@ -17,7 +17,7 @@ export function Switch({ checked, onChange, label, className, type = "button", .
       aria-checked={checked}
       onClick={() => onChange(!checked)}
       className={cx(
-        "flex min-h-9 w-full items-center justify-between gap-4 text-left text-sm text-ink disabled:cursor-not-allowed disabled:opacity-50 max-md:min-h-11",
+        "flex min-h-9 w-full items-center justify-between gap-4 text-left text-sm text-ink disabled:cursor-not-allowed disabled:opacity-50 touch:min-h-11",
         className,
       )}
       {...rest}

@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
+import { RESULTS_DIR } from "./env";
 import { expect, SIGNED_OUT, test } from "./fixtures";
 import { prose } from "./prose";
 import { manuscript, openBook, openTool, UNREACHABLE } from "./workspace";
@@ -29,6 +30,29 @@ async function typingTimes(page: Page) {
   expect(times).toHaveLength(KEYS);
   expect((await manuscript(page).innerText()).length - before).toBe(KEYS);
   const sorted = times.sort((a, b) => a - b);
+  return { median: share(sorted, 0.5), p95: share(sorted, 0.95), worst: share(sorted, 1) };
+}
+
+/** From the first letter of a new word to the moment the number of words in the bar has gone up by one. */
+async function countTimes(page: Page) {
+  const bar = page.getByRole("banner").locator("p", { hasText: / in the book$/ });
+  const start = Number((await bar.innerText()).match(/^[\d,]+/)![0].replaceAll(",", ""));
+  await bar.evaluate((element) => {
+    const log = { keys: [] as number[], counts: [] as [number, number][] };
+    (window as unknown as { log: typeof log }).log = log;
+    addEventListener("keydown", (event) => { if (event.key === "w") log.keys.push(event.timeStamp); }, true);
+    new MutationObserver(() => log.counts.push([performance.now(), Number(element.textContent!.match(/^[\d,]+/)![0].replaceAll(",", ""))]))
+      .observe(element, { characterData: true, childList: true, subtree: true });
+  });
+  // The caret is inside a word, so the first space ends that one.
+  await page.keyboard.press("Meta+ArrowDown");
+  await page.waitForTimeout(500);
+  await page.keyboard.type(" w".repeat(40), { delay: 70 });
+  await page.waitForTimeout(500);
+  const { keys, counts } = await page.evaluate(() => (window as unknown as { log: { keys: number[]; counts: [number, number][] } }).log);
+  const shown = keys.map((_, i) => counts.find(([, value]) => value === start + i + 1)?.[0]);
+  expect(shown).not.toContain(undefined);
+  const sorted = keys.map((key, i) => shown[i]! - key).sort((a, b) => a - b);
   return { median: share(sorted, 0.5), p95: share(sorted, 0.95), worst: share(sorted, 1) };
 }
 
@@ -77,10 +101,16 @@ test("typing in a 20,000 word chapter of a 100 chapter book", async ({ page, api
   await page.waitForTimeout(1_000);
   const typingWithChecks = await typingTimes(page);
 
-  const numbers = { firstVisit, secondVisit, onNewBrowser, typing, typingWithChecks };
-  writeFileSync("test-results/speed.json", JSON.stringify(numbers, null, 2));
+  await openTool(page, "Goals");
+  await manuscript(page).locator("p").nth(250).click();
+  await page.waitForTimeout(1_000);
+  const typingWithGoals = await typingTimes(page);
+  const count = await countTimes(page);
+
+  const numbers = { firstVisit, secondVisit, onNewBrowser, typing, typingWithChecks, typingWithGoals, count };
+  writeFileSync(`${RESULTS_DIR}/speed.json`, JSON.stringify(numbers, null, 2));
   test.info().annotations.push({ type: "speed", description: JSON.stringify(numbers) });
-  expect(typing.p95).toBeLessThan(50);
+  for (const { p95 } of [typing, typingWithChecks, typingWithGoals, count]) expect(p95).toBeLessThan(50);
 });
 
 test("JavaScript sent for the sign-in page, the shelf and the workspace", async ({ api, openBrowser }) => {
@@ -103,7 +133,7 @@ test("JavaScript sent for the sign-in page, the shelf and the workspace", async 
     numbers[name] = { files: sizes.length, compressedKB: total(0), KB: total(1) };
     expect(sizes.length).toBeGreaterThan(0);
   }
-  writeFileSync("test-results/bundle.json", JSON.stringify(numbers, null, 2));
+  writeFileSync(`${RESULTS_DIR}/bundle.json`, JSON.stringify(numbers, null, 2));
 });
 
 test("how much a crash straight after typing or pasting takes", async ({ context, api, allowed }) => {
@@ -144,5 +174,5 @@ test("how much a crash straight after typing or pasting takes", async ({ context
     }
   }
   // Measured and reported only: what a crash may take at most is not a promise the app makes.
-  writeFileSync("test-results/crash.json", JSON.stringify(lost, null, 2));
+  writeFileSync(`${RESULTS_DIR}/crash.json`, JSON.stringify(lost, null, 2));
 });

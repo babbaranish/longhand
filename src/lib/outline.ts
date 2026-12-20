@@ -1,6 +1,7 @@
-// The chapter edge as rows: what is visible, how long each bar is, and where a dragged row would land.
-import { canPlace, childrenOf } from "./tree";
-import type { NodeKind, Section, TreeNode } from "./types";
+// The chapter edge as rows: what is visible, how long each bar is, and where a dragged row would land. Also the full
+// outline, which adds plot points, status and totals to the same rows.
+import { canPlace, childrenOf, holdsChapters, plotsOf } from "./tree";
+import type { NodeKind, NodeStatus, Section, TreeNode } from "./types";
 
 /** Horizontal travel, in px, that moves a dragged row one level in or out. */
 export const INDENT = 16;
@@ -18,7 +19,7 @@ export interface OutlineRow {
   title: string;
   /** the title, or "Chapter 4" when untitled */
   label: string;
-  /** parts and chapters count across the book, scenes within their chapter */
+  /** acts, parts and chapters each count across the book, scenes within their chapter */
   number: number | null;
   /** includes everything inside */
   words: number;
@@ -49,7 +50,9 @@ export interface Landing extends Place {
 
 export const sectionId = (section: "front" | "back") => `section:${section}`;
 
-const FALLBACK: Record<NodeKind, string> = { part: "Part", chapter: "Chapter", scene: "Scene", page: "Untitled page" };
+const FALLBACK: Record<NodeKind, string> = {
+  act: "Act", part: "Part", chapter: "Chapter", scene: "Scene", page: "Untitled page", plot: "Untitled plot point",
+};
 
 /**
  * The words that fill a leaf's whole width: a typical long chapter, so one enormous chapter does not flatten the rest.
@@ -66,17 +69,17 @@ export function leafScale(rows: OutlineRow[]): number {
 /** Keeps the scale in use until the fresh one differs by more than a tenth, so leaves hold still while one chapter grows. */
 export const steadyScale = (held: number, fresh: number) => (Math.abs(fresh - held) > held * 0.1 ? fresh : held);
 
-/** `scale` is the words that fill a leaf; left out, it comes from the tree. */
+/** The chapter rail, without plot points. `scale` is the words that fill a leaf; left out, it comes from the tree. */
 export function outline(tree: TreeNode[], collapsed: ReadonlySet<string> = new Set(), scale?: number): OutlineRow[] {
   const all: OutlineRow[] = [];
-  const numbers = { part: 0, chapter: 0 };
+  const numbers = { act: 0, part: 0, chapter: 0 };
 
   const walk = (nodes: TreeNode[], parentRow: string | null, depth: number) => {
     let words = 0;
     nodes.forEach((node, index) => {
       const children = childrenOf(tree, node.id, node.section);
       const number =
-        node.kind === "page" ? null : node.kind === "scene" ? index + 1 : (numbers[node.kind] += 1);
+        node.kind === "page" || node.kind === "plot" ? null : node.kind === "scene" ? index + 1 : (numbers[node.kind] += 1);
       const title = node.title.trim();
       const topOfBody = parentRow === null;
       const row: OutlineRow = {
@@ -114,7 +117,7 @@ export function outline(tree: TreeNode[], collapsed: ReadonlySet<string> = new S
 
   const full = scale ?? leafScale(all);
   for (const row of all) {
-    if (row.kind === "part" || row.kind === "section") continue;
+    if (holdsChapters(row.kind) || row.kind === "section") continue;
     const share = Math.min(1, row.words / full);
     row.bar = row.words ? Math.max(MIN_BAR, Math.round(share * 100) / 100) : 0;
   }
@@ -126,6 +129,71 @@ export function outline(tree: TreeNode[], collapsed: ReadonlySet<string> = new S
     return !hidden.has(row.id);
   });
 }
+
+/** What to show as the status: the one the writer set, else "planned" without words and "drafting" with words. */
+export function shownStatus(node: Pick<TreeNode, "status" | "wordCount">, words = node.wordCount): NodeStatus {
+  return node.status ?? (words ? "drafting" : "planned");
+}
+
+export interface OutlineTotals {
+  /** includes everything inside */
+  words: number;
+  /** a chapter counts itself */
+  chapters: number;
+  /** chapters the writer marked as done */
+  chaptersDone: number;
+}
+
+/** A row of the rail with its outline details. `bar` and `expanded` are as in a rail with nothing collapsed. */
+export interface OutlineNode extends OutlineRow, OutlineTotals {
+  kind: NodeKind;
+  node: TreeNode;
+  /** already worked out by `shownStatus`; a chapter written in its scenes is "drafting" */
+  status: NodeStatus;
+  /** in their own order: the index for a move counts plot points only */
+  plots: TreeNode[];
+  children: OutlineNode[];
+}
+
+export interface FullOutline {
+  front: OutlineNode[];
+  /** top level acts, parts and chapters, with everything inside them in `children` */
+  body: OutlineNode[];
+  back: OutlineNode[];
+  /** plot points at the top level of the body */
+  plots: TreeNode[];
+  /** the body, without front and back matter */
+  totals: OutlineTotals;
+}
+
+/** The whole outline as a tree, plot points included. Numbers, labels and places are the same as in the rail. */
+export function fullOutline(tree: TreeNode[]): FullOutline {
+  const rows = new Map(outline(tree).map((row) => [row.id, row]));
+  const build = (parentId: string | null, section: Section): OutlineNode[] =>
+    childrenOf(tree, parentId, section).map((node) => {
+      const row = rows.get(node.id)!;
+      const children = build(node.id, section);
+      const status = shownStatus(node, row.words);
+      const inside = totalsOf(children);
+      const self = node.kind === "chapter" ? 1 : 0;
+      return {
+        ...row, kind: node.kind, node, status, children, plots: plotsOf(tree, node.id),
+        chapters: inside.chapters + self,
+        chaptersDone: inside.chaptersDone + (self && status === "done" ? 1 : 0),
+      };
+    });
+  const body = build(null, "body");
+  return { front: build(null, "front"), body, back: build(null, "back"), plots: plotsOf(tree, null), totals: totalsOf(body) };
+}
+
+const totalsOf = (nodes: OutlineNode[]): OutlineTotals => ({
+  words: nodes.reduce((sum, n) => sum + n.words, 0),
+  chapters: nodes.reduce((sum, n) => sum + n.chapters, 0),
+  chaptersDone: nodes.reduce((sum, n) => sum + n.chaptersDone, 0),
+});
+
+/** The name of a plot point, which has no number. */
+export const plotLabel = (plot: Pick<TreeNode, "title">) => plot.title.trim() || FALLBACK.plot;
 
 export const placeOf = (row: OutlineRow): Place => ({
   parentId: realParent(row.parentId), section: row.section, index: row.index,
@@ -215,19 +283,22 @@ export function project(rows: OutlineRow[], activeId: string, overId: string, of
     return null;
   };
   const onward = nearest(down ? 1 : -1);
-  const back = kind === "scene" ? null : nearest(down ? -1 : 1);
+  // A scene turns back only into the chapter it is over, such as the first one of the book.
+  const back = kind === "scene" && (onward || over.kind !== "chapter") ? null : nearest(down ? -1 : 1);
   return (back && (!onward || back.away < onward.away) ? back : onward)?.landing ?? null;
 }
 
 /** Said when a dragged row is somewhere it cannot land. */
 export const REFUSAL: Record<NodeKind, string> = {
+  act: "Acts go between the front and back matter.",
   part: "Parts go between the front and back matter.",
   chapter: "Chapters go between the front and back matter.",
   scene: "Scenes go inside a chapter.",
   page: "Pages go in the front or back matter.",
+  plot: "Plot points go in the book, an act, a part or a chapter.",
 };
 
-/** One place up or down for the menu, crossing into the neighbouring chapter or part at the ends. Takes uncollapsed rows. */
+/** One place up or down for the menu, crossing into the neighbouring chapter, act or part at the ends. Takes uncollapsed rows. */
 export function step(rows: OutlineRow[], id: string, by: -1 | 1): Place | null {
   const row = rows.find((r) => r.id === id);
   if (!row || row.kind === "section") return null;
@@ -238,8 +309,8 @@ export function step(rows: OutlineRow[], id: string, by: -1 | 1): Place | null {
   if (!parent) return null;
   const level = parent.kind === "chapter" ? rows.filter((r) => r.kind === "chapter") : siblingsIn(rows, null);
   const next = level[level.indexOf(parent) + by];
-  if (next?.kind === parent.kind) return { ...here, parentId: next.id, index: by < 0 ? next.childCount : 0 };
-  return parent.kind === "part" ? { ...here, parentId: null, index: parent.index + (by > 0 ? 1 : 0) } : null;
+  if (next && (parent.kind === "chapter" || holdsChapters(next.kind))) return { ...here, parentId: next.id, index: by < 0 ? next.childCount : 0 };
+  return holdsChapters(parent.kind) ? { ...here, parentId: null, index: parent.index + (by > 0 ? 1 : 0) } : null;
 }
 
 /** "Chapter 4, The Lighthouse" */
@@ -249,7 +320,7 @@ export function spokenName(row: OutlineRow): string {
   return row.label === kind ? kind : `${kind}, ${row.label}`;
 }
 
-/** "before The Storm", with the new part or chapter when it changes. Takes uncollapsed rows. */
+/** "before The Storm", with the new act, part or chapter when it changes. Takes uncollapsed rows. */
 export function spokenPlace(rows: OutlineRow[], id: string, place: Place): string {
   const parentId = rowParent(place);
   const siblings = siblingsIn(rows, parentId).filter((r) => r.id !== id);
@@ -259,6 +330,7 @@ export function spokenPlace(rows: OutlineRow[], id: string, place: Place): strin
   const parent = rows.find((r) => r.id === parentId);
   const moved = rows.find((r) => r.id === id)?.parentId !== parentId;
   if (!moved && beside) return beside;
-  const inside = parent ? `in ${parent.kind === "section" ? `the ${parent.label.toLowerCase()}` : parent.label}` : "outside any part";
+  const outside = rows.some((r) => r.kind === "act") ? "outside any act or part" : "outside any part";
+  const inside = parent ? `in ${parent.kind === "section" ? `the ${parent.label.toLowerCase()}` : parent.label}` : outside;
   return beside ? `${beside}, ${inside}` : inside;
 }

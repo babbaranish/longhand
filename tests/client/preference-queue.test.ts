@@ -122,4 +122,33 @@ describe("preference queue", () => {
     await saved;
     expect(statuses.at(-1)).toBe("saved");
   });
+
+  it("still says a change was undone when a later one is saved, and sends it again on retry", async () => {
+    const server = manualServer();
+    const statuses: string[] = [];
+    let shown = START;
+    const queue = createPreferenceQueue<Values>(START, {
+      send: server.send,
+      onValues: (next) => (shown = next),
+      onStatus: (kind) => statuses.push(kind),
+    });
+    void queue.save({ theme: "dark" });
+    void queue.save({ fontSize: 22 });
+    server.answers[0]?.fail();
+    await tick();
+    server.answers[1]?.ok();
+    await tick();
+    expect(shown).toEqual({ ...START, fontSize: 22 });
+    expect(statuses.at(-1)).toBe("error");
+
+    queue.retry();
+    expect(server.requests.at(-1)).toEqual({ theme: "dark" });
+    server.answers[2]?.ok();
+    await tick();
+    expect(shown).toEqual({ ...START, fontSize: 22, theme: "dark" });
+    expect(statuses.at(-1)).toBe("saved");
+    // Nothing is left to send.
+    queue.retry();
+    expect(server.requests).toHaveLength(3);
+  });
 });

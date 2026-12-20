@@ -29,7 +29,7 @@ export function SignInForm() {
         Sign in with a passkey
       </Button>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      <Link href="/recover" className="inline-flex items-center text-sm text-ink-soft underline hover:text-ink max-md:min-h-11">
+      <Link href="/recover" className="inline-flex items-center text-sm text-ink-soft underline hover:text-ink touch:min-h-11">
         Use a recovery code instead
       </Link>
     </div>

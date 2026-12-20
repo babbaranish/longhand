@@ -46,10 +46,11 @@ export function Menu({ label, trigger, items }: { label: string; trigger: ReactN
       menuRef.current?.hidePopover();
     };
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    // First in line, so the drawer sees that this key is already used.
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open]);
 
@@ -62,6 +63,8 @@ export function Menu({ label, trigger, items }: { label: string; trigger: ReactN
     const button = triggerRef.current;
     if (!menu || !button || menu.matches(":popover-open")) return;
     menu.showPopover();
+    // The toggle event comes a moment later, and Escape has to work at once.
+    setOpen(true);
     const rect = button.getBoundingClientRect();
     const { top, left } = placeMenu(
       { top: rect.top, bottom: rect.bottom, left: rect.left },
@@ -106,7 +109,7 @@ export function Menu({ label, trigger, items }: { label: string; trigger: ReactN
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex items-center justify-center rounded-sm text-ink transition-[background-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 max-md:min-h-11"
+        className="inline-flex items-center justify-center rounded-sm text-ink transition-[background-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 touch:min-h-11 touch:min-w-11"
         onClick={(event) => {
           const menu = menuRef.current;
           if (!menu) return;
@@ -164,7 +167,7 @@ export function Menu({ label, trigger, items }: { label: string; trigger: ReactN
                 item.onSelect();
               }}
               className={cx(
-                "flex min-h-9 w-full items-center gap-2.5 rounded-sm px-2.5 text-left text-sm transition-[background-color] duration-150 ease-out hover:bg-ink/8 focus-visible:bg-ink/8 disabled:cursor-not-allowed disabled:opacity-50 max-md:min-h-11",
+                "flex min-h-9 w-full items-center gap-2.5 rounded-sm px-2.5 text-left text-sm transition-[background-color] duration-150 ease-out hover:bg-ink/8 focus-visible:bg-ink/8 disabled:cursor-not-allowed disabled:opacity-50 touch:min-h-11",
                 item.danger ? "text-danger" : "text-ink",
               )}
             >

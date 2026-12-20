@@ -16,7 +16,7 @@ const SAMPLE =
   "She had meant to answer his letter days ago. Instead she sat with the tea going cold and read the first line again, " +
   "trying to hear it the way he would, a little too loud and sure of itself.";
 
-const slider = "w-full accent-green";
+const slider = "w-full accent-green touch:h-11";
 /** A slider saves this long after its last move, or at once when the writer lets go. */
 const SLIDER_SAVE_MS = 400;
 

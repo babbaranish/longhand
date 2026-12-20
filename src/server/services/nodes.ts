@@ -1,16 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
-import { canPlace } from "@/lib/tree";
-import type { NodeKind, Section, TreeNode } from "@/lib/types";
+import { canPlace, siblingsOf } from "@/lib/tree";
+import { TEXT_KINDS, type NodeKind, type Section, type TreeNode } from "@/lib/types";
 import type { nodeCreate, nodeMove, nodeUpdate } from "@/lib/validation";
 import { db, type Db, type Tx } from "../db";
 import { documents, nodes, projects } from "../db/schema";
 import { AppError, notFound } from "../errors";
+import { firstDraft } from "./drafts";
 import { getProject } from "./projects";
+import { refuseUnseen } from "./unseen";
 
-type NodeRow = typeof nodes.$inferSelect;
+/** A node with the id of its primary draft. */
+type NodeRow = typeof nodes.$inferSelect & { documentId: string | null };
 type Executor = Db | Tx;
+
+const nodeColumns = { ...getTableColumns(nodes), documentId: documents.id };
+const itsPrimary = and(eq(documents.nodeId, nodes.id), documents.isPrimary);
 
 function toNode(row: NodeRow): TreeNode {
   return {
@@ -21,8 +27,11 @@ function toNode(row: NodeRow): TreeNode {
     kind: row.kind,
     title: row.title,
     description: row.description,
+    notes: row.notes,
+    status: row.status,
     position: row.position,
     wordCount: row.wordCount,
+    documentId: row.documentId,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -40,26 +49,22 @@ async function lockProject(tx: Tx, userId: string, projectId: string) {
 /** Finds a node in one of the writer's books. Deleted nodes are returned too: callers decide what they allow. */
 async function loadNode(executor: Executor, userId: string, nodeId: string): Promise<NodeRow> {
   const [row] = await executor
-    .select({ node: nodes })
+    .select(nodeColumns)
     .from(nodes)
     .innerJoin(projects, eq(projects.id, nodes.projectId))
+    .leftJoin(documents, itsPrimary)
     .where(and(eq(nodes.id, nodeId), eq(projects.userId, userId), isNull(projects.deletedAt)))
     .limit(1);
   if (!row) throw notFound("This chapter");
-  return row.node;
+  return row;
 }
 
 /** Every node of a book, deleted ones included, for working out the tree in memory. */
 async function loadProjectNodes(tx: Tx, projectId: string): Promise<NodeRow[]> {
-  return tx.select().from(nodes).where(eq(nodes.projectId, projectId));
+  return tx.select(nodeColumns).from(nodes).leftJoin(documents, itsPrimary).where(eq(nodes.projectId, projectId));
 }
 
-/** Live children of one parent in one section, in order. */
-function siblingsOf(all: NodeRow[], parentId: string | null, section: Section): NodeRow[] {
-  return all
-    .filter((n) => !n.deletedAt && n.parentId === parentId && n.section === section)
-    .sort((a, b) => a.position - b.position);
-}
+const live = (all: NodeRow[]) => all.filter((n) => !n.deletedAt);
 
 /** Every descendant of a node, deleted ones included. */
 function subtree(all: NodeRow[], rootId: string): NodeRow[] {
@@ -102,9 +107,10 @@ function assertPlacement(kind: NodeKind, section: Section, parent: NodeRow | nul
 /** Nodes shown in the tree (or the trash), for a book the writer owns. */
 async function listNodes(userId: string, projectId: string, deleted: boolean): Promise<TreeNode[]> {
   const rows = await db()
-    .select({ node: nodes })
+    .select(nodeColumns)
     .from(nodes)
     .innerJoin(projects, eq(projects.id, nodes.projectId))
+    .leftJoin(documents, itsPrimary)
     .where(
       and(
         eq(nodes.projectId, projectId),
@@ -114,7 +120,7 @@ async function listNodes(userId: string, projectId: string, deleted: boolean): P
       ),
     )
     .orderBy(asc(nodes.section), sql`${nodes.parentId} asc nulls first`, asc(nodes.position));
-  return rows.map((r) => toNode(r.node));
+  return rows.map(toNode);
 }
 
 export async function getTree(userId: string, projectId: string): Promise<TreeNode[]> {
@@ -141,7 +147,7 @@ export async function createNode(userId: string, input: z.output<typeof nodeCrea
     if (parent && parent.projectId !== input.projectId) throw new AppError("invalid", "That place is not available.");
     assertPlacement(input.kind, input.section, parent);
 
-    const siblings = siblingsOf(await loadProjectNodes(tx, input.projectId), parent?.id ?? null, input.section);
+    const siblings = siblingsOf(live(await loadProjectNodes(tx, input.projectId)), parent?.id ?? null, input.section, input.kind);
     const index = Math.min(input.index ?? siblings.length, siblings.length);
     const [row] = await tx
       .insert(nodes)
@@ -154,21 +160,24 @@ export async function createNode(userId: string, input: z.output<typeof nodeCrea
         position: index,
       })
       .returning();
+    const hasText = TEXT_KINDS.includes(row.kind);
+    if (hasText) await firstDraft(tx, row.id);
     await renumber(tx, [...siblings.slice(0, index), row, ...siblings.slice(index)]);
     await refresh(tx, input.projectId);
-    return toNode(row);
+    return toNode({ ...row, documentId: hasText ? row.id : null });
   });
 }
 
-/** Changes title, description and deletion. Deleting hides the node and its live children with one timestamp. */
+/** Changes title, summary, notes, status and deletion. Deleting hides the node and its live children with one timestamp. */
 export async function updateNode(userId: string, nodeId: string, input: z.output<typeof nodeUpdate>): Promise<TreeNode> {
-  const { deleted, ...fields } = input;
+  const { deleted, was, ...fields } = input;
   const { projectId } = await loadNode(db(), userId, nodeId);
   return db().transaction(async (tx) => {
     await lockProject(tx, userId, projectId);
     const node = await loadNode(tx, userId, nodeId);
     // Deleted nodes can only be restored, not edited.
     if (node.deletedAt && deleted !== false) throw notFound("This chapter");
+    refuseUnseen(node, fields, was);
 
     const now = new Date();
     if (deleted === true) {
@@ -186,7 +195,7 @@ export async function updateNode(userId: string, nodeId: string, input: z.output
       .set({ ...fields, updatedAt: now })
       .where(eq(nodes.id, node.id))
       .returning();
-    return toNode(row);
+    return toNode({ ...row, documentId: node.documentId });
   });
 }
 
@@ -221,8 +230,8 @@ async function restore(tx: Tx, all: NodeRow[], node: NodeRow) {
 
   // Put restored nodes back among their live siblings, by where they were.
   const final = all.map((n) => revived.get(n.id) ?? n);
-  const groups = new Map([...revived.values()].map((r) => [`${r.parentId}|${r.section}`, r] as const));
-  for (const r of groups.values()) await renumber(tx, siblingsOf(final, r.parentId, r.section));
+  const groups = new Map([...revived.values()].map((r) => [`${r.parentId}|${r.section}|${r.kind === "plot"}`, r] as const));
+  for (const r of groups.values()) await renumber(tx, siblingsOf(live(final), r.parentId, r.section, r.kind));
 }
 
 export async function moveNode(userId: string, nodeId: string, input: z.output<typeof nodeMove>): Promise<TreeNode[]> {
@@ -239,6 +248,7 @@ export async function moveNode(userId: string, nodeId: string, input: z.output<t
     assertPlacement(node.kind, input.section, parent);
 
     const all = await loadProjectNodes(tx, projectId);
+    const others = live(all).filter((n) => n.id !== node.id);
     const byId = new Map(all.map((n) => [n.id, n]));
     for (let cursor = parent?.id ?? null; cursor; cursor = byId.get(cursor)?.parentId ?? null) {
       if (cursor === node.id) throw new AppError("invalid", "An item cannot be moved inside itself.");
@@ -246,7 +256,7 @@ export async function moveNode(userId: string, nodeId: string, input: z.output<t
 
     const parentId = parent?.id ?? null;
     const sameGroup = node.parentId === parentId && node.section === input.section;
-    const target = siblingsOf(all, parentId, input.section).filter((n) => n.id !== node.id);
+    const target = siblingsOf(others, parentId, input.section, node.kind);
     const index = Math.min(input.index, target.length);
     const moved = { ...node, parentId, section: input.section };
 
@@ -255,7 +265,7 @@ export async function moveNode(userId: string, nodeId: string, input: z.output<t
       .set({ parentId, section: input.section, updatedAt: new Date() })
       .where(eq(nodes.id, node.id));
     if (!sameGroup) {
-      await renumber(tx, siblingsOf(all, node.parentId, node.section).filter((n) => n.id !== node.id));
+      await renumber(tx, siblingsOf(others, node.parentId, node.section, node.kind));
     }
     await renumber(tx, [...target.slice(0, index), moved, ...target.slice(index)]);
     await refresh(tx, projectId);
@@ -276,6 +286,12 @@ export async function duplicateNode(userId: string, nodeId: string): Promise<Tre
     const copies = source.map((src) => ({ id: randomUUID(), src }));
     const newId = new Map(copies.map((c) => [c.src.id, c.id]));
 
+    const texts = await tx
+      .select()
+      .from(documents)
+      .where(and(inArray(documents.nodeId, source.map((n) => n.id)), documents.isPrimary));
+    const textOf = new Map(texts.map((text) => [text.nodeId, text]));
+
     await tx.insert(nodes).values(
       copies.map(({ id, src }) => ({
         id,
@@ -283,26 +299,23 @@ export async function duplicateNode(userId: string, nodeId: string): Promise<Tre
         parentId: src.id === node.id ? node.parentId : (newId.get(src.parentId ?? "") ?? null),
         section: src.section,
         kind: src.kind,
-        title: src.id === node.id ? `${src.title} (copy)` : src.title,
+        // One without a title goes on being named by its number.
+        title: src.id === node.id && src.title ? `${src.title} (copy)` : src.title,
         description: src.description,
+        notes: src.notes,
+        status: src.status,
         position: src.position,
-        wordCount: src.wordCount,
+        wordCount: textOf.get(src.id)?.wordCount ?? 0,
       })),
     );
 
-    const sourceTexts = await tx
-      .select()
-      .from(documents)
-      .where(inArray(documents.nodeId, source.map((n) => n.id)));
-    const now = new Date();
-    const docRows = sourceTexts.flatMap((d) => {
-      const nodeId = newId.get(d.nodeId);
-      return nodeId ? [{ nodeId, state: d.state, plainText: d.plainText, revision: 0, updatedAt: now }] : [];
-    });
-    if (docRows.length) await tx.insert(documents).values(docRows);
+    for (const { id, src } of copies) {
+      const text = textOf.get(src.id);
+      if (text) await firstDraft(tx, id, text);
+    }
 
     const top = copies[0];
-    const siblings = siblingsOf(all, node.parentId, node.section);
+    const siblings = siblingsOf(live(all), node.parentId, node.section, node.kind);
     const index = siblings.findIndex((s) => s.id === node.id) + 1;
     await renumber(tx, [
       ...siblings.slice(0, index),

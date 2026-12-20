@@ -1,16 +1,16 @@
 "use client";
 
-import { BookOpen, Focus, Library, Menu as MenuIcon, PanelLeft } from "lucide-react";
+import { BookOpen, Ellipsis, Focus, Library, ListTree, Menu as MenuIcon, PanelLeft, Search, StickyNote, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { PointerEvent, ReactNode, SyntheticEvent } from "react";
 import { Button, IconButton, Menu } from "@/components/ui";
+import { cx } from "@/components/ui/cx";
 import type { ToolPanel as Tool } from "@/lib/types";
-import { SaveWords } from "./SaveState";
 import { toolButtonId, TOOLS } from "./ToolPanel";
 import styles from "./workspace.module.css";
 
 const icon = { "aria-hidden": true, size: 18, strokeWidth: 1.75 } as const;
-const link = "flex h-9 shrink-0 items-center gap-2 rounded-sm px-2.5 text-sm font-medium hover:bg-ink/8 active:bg-ink/12";
+const link = "flex h-9 shrink-0 items-center justify-center gap-2 rounded-sm px-2.5 text-sm font-medium hover:bg-ink/8 active:bg-ink/12 touch:h-11 touch:min-w-11";
 
 /** Kept on the button itself until the pointer leaves it or the focus comes back to it. */
 const markPressed = (pressed: boolean) => (event: SyntheticEvent) =>
@@ -22,49 +22,57 @@ const onPointerOut = (event: PointerEvent) => {
   if (!button?.contains(event.relatedTarget as Node | null)) unmark(event);
 };
 
+/**
+ * Everything here keeps its size but the book's title, which gives way. From lg the tools are in the bar, below that in
+ * a menu. On a phone they are in the bar at the bottom, see BottomBar, and the save status has a row of its own.
+ */
 export function TopBar({
-  projectId, title, textId, counts, chaptersShown, tool, onChapters, onTool, onFocusMode, onDetails,
+  projectId, title, status, chaptersShown, tool, outlineShown, onChapters, onTool, onFocusMode, onDetails,
 }: {
   projectId: string;
   title: string;
-  textId: string | null;
-  counts: ReactNode;
+  status: ReactNode;
   chaptersShown: boolean;
   tool: Tool | null;
+  outlineShown: boolean;
   onChapters(): void;
   onTool(tool: Tool): void;
   onFocusMode(): void;
   onDetails(): void;
 }) {
+  const isOpen = (id: Tool) => (id === "outline" ? outlineShown : tool === id);
   return (
     <header className={`${styles.bar} shrink-0`} onClick={markPressed(true)} onPointerOut={onPointerOut} onFocus={unmark}>
-      <div data-fades className="flex h-12 items-center gap-1 px-2 max-lg:px-1">
-        <Link href="/" className={`${link} max-lg:size-11 max-lg:justify-center max-lg:px-0`}>
+      <div data-fades className={`${styles.barItems} flex min-h-12 items-center gap-x-1 px-2 max-lg:px-1`}>
+        <Link href="/" title="Shelf" className={link}>
           <Library {...icon} />
-          <span className="max-lg:sr-only">Shelf</span>
+          <span className="max-xl:sr-only">Shelf</span>
         </Link>
-        <IconButton label="Chapters" active={chaptersShown} className="max-lg:size-11" onClick={onChapters}>
-          <PanelLeft {...icon} />
-        </IconButton>
-        <div className="mx-2 flex min-w-0 flex-1 items-baseline gap-4">
-          <p title={title} className="min-w-24 truncate font-serif max-lg:hidden">{title}</p>
-          {textId && <SaveWords nodeId={textId} />}
-        </div>
+        <span className="contents max-md:hidden">
+          <IconButton label="Chapters" active={chaptersShown} onClick={onChapters}><PanelLeft {...icon} /></IconButton>
+          <span className="lg:hidden">
+            <IconButton label="Outline" active={outlineShown} onClick={() => onTool("outline")}><ListTree {...icon} /></IconButton>
+          </span>
+        </span>
+        <p title={title} className="mx-2 min-w-0 flex-1 truncate font-serif">{title}</p>
+        <div className={`${styles.status} shrink-0`}>{status}</div>
 
-        <p className="mr-2 shrink-0 text-sm text-ink-soft tabular-nums max-lg:hidden">{counts}</p>
-        <div role="group" aria-label="Tools" className="flex max-lg:hidden">
+        <div role="group" aria-label="Tools" className="ml-2 flex max-lg:hidden">
           {TOOLS.map(({ id, label, icon: Icon }) => (
-            <IconButton key={id} id={toolButtonId(id)} label={label} active={tool === id} onClick={() => onTool(id)}>
+            <IconButton key={id} id={toolButtonId(id)} label={label} active={isOpen(id)} onClick={() => onTool(id)}>
               <Icon {...icon} />
             </IconButton>
           ))}
         </div>
         <div className="flex max-lg:hidden">
           <IconButton label="Focus mode" onClick={onFocusMode}><Focus {...icon} /></IconButton>
-          <Link href={`/projects/${projectId}/details`} className={link}>Book details</Link>
+          <Link href={`/projects/${projectId}/details`} title="Book details" className={link}>
+            <BookOpen {...icon} />
+            <span className="sr-only">Book details</span>
+          </Link>
         </div>
 
-        <div className="lg:hidden">
+        <div className="max-md:hidden lg:hidden">
           <Menu
             label="Tools and book details"
             trigger={<span className="flex size-11 items-center justify-center"><MenuIcon {...icon} /></span>}
@@ -75,19 +83,70 @@ export function TopBar({
             ]}
           />
         </div>
+        <div className="md:hidden">
+          <IconButton label="Search" onClick={() => onTool("search")}><Search {...icon} /></IconButton>
+        </div>
       </div>
     </header>
   );
 }
 
 /** All that is left of the bar in focus mode. It keeps the bar's height, so the text stays where it was. */
-export function FocusBar({ textId, onLeave }: { textId: string | null; onLeave(): void }) {
+export function FocusBar({ status, onLeave }: { status: ReactNode; onLeave(): void }) {
   return (
     <header className="shrink-0">
       <div data-fades className="flex h-12 items-center justify-end gap-3 px-2">
-        {textId && <SaveWords nodeId={textId} onlyTrouble />}
-        <Button variant="quiet" size="sm" className="text-ink-soft max-lg:h-11" onClick={onLeave}>Leave focus mode</Button>
+        {status}
+        <Button variant="quiet" size="sm" className="text-ink-soft touch:h-11" onClick={onLeave}>Leave focus mode</Button>
       </div>
     </header>
+  );
+}
+
+export type Place = "chapters" | "outline" | "characters" | "notes" | "more";
+const PLACES: { id: Place; label: string; icon: LucideIcon }[] = [
+  { id: "chapters", label: "Chapters", icon: PanelLeft },
+  { id: "outline", label: "Outline", icon: ListTree },
+  { id: "characters", label: "Characters", icon: Users },
+  { id: "notes", label: "Notes", icon: StickyNote },
+  { id: "more", label: "More", icon: Ellipsis },
+];
+
+/** The way around the book on a phone. It takes its own room below the page, and goes while the keyboard is up. */
+export function BottomBar({ current, onGo }: { current: Place | null; onGo(place: Place): void }) {
+  return (
+    <nav aria-label="Book" className={styles.places}>
+      {PLACES.map(({ id, label, icon: Icon }) => (
+        <button
+          key={id} type="button" title={label} onClick={() => onGo(id)}
+          aria-current={id === "outline" && current === id ? "page" : undefined}
+          aria-haspopup={id === "outline" ? undefined : "dialog"}
+          className={cx("flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-sm text-xs", current === id ? "font-semibold text-green" : "text-ink")}
+        >
+          <Icon {...icon} size={20} />
+          <span className={styles.placeName}>{label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** What the bottom bar has no room for. */
+export function MoreTools({ onTool, onFocusMode, onDetails }: { onTool(tool: Tool): void; onFocusMode(): void; onDetails(): void }) {
+  const others = TOOLS.filter(({ id }) => !PLACES.some((place) => place.id === id));
+  const row = (label: string, Icon: LucideIcon, onClick: () => void) => (
+    <li key={label}>
+      <button type="button" onClick={onClick} className="flex min-h-11 w-full items-center gap-3 rounded-sm px-2 text-left hover:bg-ink/8">
+        <Icon {...icon} />
+        {label}
+      </button>
+    </li>
+  );
+  return (
+    <ul className="-mx-2 flex flex-col">
+      {others.map(({ id, label, icon: Icon }) => row(label, Icon, () => onTool(id)))}
+      {row("Focus mode", Focus, onFocusMode)}
+      {row("Book details", BookOpen, onDetails)}
+    </ul>
   );
 }

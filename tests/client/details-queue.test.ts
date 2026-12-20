@@ -109,6 +109,39 @@ describe("draft queue", () => {
     expect(statuses.at(-1)).toMatchObject({ kind: "error", message: NOT_SAVED, failing: false });
   });
 
+  it("says unsaved, then saving, then saved", async () => {
+    const { statuses, queue } = setup();
+    queue.change("title", { title: "A" });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(statuses.map(({ kind }) => kind)).toEqual(["unsaved", "saving", "saved"]);
+  });
+
+  it("reports a draft that is not valid only once the field is left, and forgets it when it is fixed", async () => {
+    const { sent, statuses, queue } = setup();
+    queue.change("title", null);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(statuses.at(-1)).toMatchObject({ kind: "unsaved" });
+    queue.commit("title");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toMatchObject({ kind: "error", message: NOT_SAVED, failing: false });
+    queue.change("title", { title: "Fixed" });
+    expect(statuses.at(-1)).toMatchObject({ kind: "unsaved" });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sent).toHaveLength(1);
+    expect(statuses.at(-1)).toMatchObject({ kind: "saved" });
+  });
+
+  it("tries a failed save again at once when asked, and only once", async () => {
+    const { sent, statuses, queue } = setup({ failTimes: 1 });
+    queue.change("title", { title: "Keep me" }, true);
+    await vi.advanceTimersByTimeAsync(0);
+    queue.retry();
+    expect(statuses.at(-1)).toMatchObject({ kind: "saving" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent).toHaveLength(1);
+    expect(statuses.at(-1)).toMatchObject({ kind: "saved" });
+  });
+
   it("sends saves of one field in order, one after the other", async () => {
     const order: string[] = [];
     let release: () => void = () => {};

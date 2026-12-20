@@ -12,6 +12,7 @@ import {
   type DraftDeps,
   type DraftFields,
 } from "../../src/lib/entry-draft";
+import { ApiError } from "../../src/lib/api";
 import type { Entry } from "../../src/lib/types";
 
 const entry: Entry = {
@@ -134,7 +135,7 @@ describe("EntryDraft saving", () => {
 
     draft.change("title", "Kept");
     await draft.flush();
-    expect(draft.getState()).toMatchObject({ phase: "error", error: "Network down" });
+    expect(draft.getState()).toMatchObject({ phase: "failed", error: "Network down" });
     expect(draft.getState().entry.title).toBe("Kept");
 
     await vi.advanceTimersByTimeAsync(999);
@@ -143,6 +144,167 @@ describe("EntryDraft saving", () => {
     expect(patch).toHaveBeenCalledTimes(2);
     expect(patch).toHaveBeenLastCalledWith(entry.id, { title: "Kept", basedOn: entry.updatedAt });
     expect(draft.getState().phase).toBe("saved");
+  });
+});
+
+describe("EntryDraft save info", () => {
+  it("goes from unsaved to saving to saved, with the server's time", async () => {
+    const { patch, calls } = manualPatch();
+    const draft = new EntryDraft(entry.id, entry, depsWith(patch));
+    expect(draft.getState().phase).toBe("idle");
+
+    draft.change("title", "New");
+    expect(draft.getState().phase).toBe("unsaved");
+    const done = draft.flush();
+    expect(draft.getState().phase).toBe("saving");
+    calls[0].resolve(saved({ title: "New", updatedAt: "2026-12-21T09:00:00.000Z" }));
+    await done;
+    expect(draft.getState()).toMatchObject({ phase: "saved", manual: false, savedAt: "2026-12-21T09:00:00.000Z" });
+  });
+
+  it("is manual after the shortcut, also with nothing left to send, until the next change", async () => {
+    const patch = vi.fn<DraftDeps["patch"]>().mockResolvedValue(saved({}));
+    const draft = new EntryDraft(entry.id, entry, depsWith(patch));
+
+    expect(await draft.saveNow()).toBe(true);
+    expect(patch).not.toHaveBeenCalled();
+    expect(draft.getState()).toMatchObject({ phase: "saved", manual: true });
+
+    draft.change("title", "A");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(draft.getState()).toMatchObject({ phase: "saved", manual: false });
+
+    draft.change("title", "B");
+    await draft.saveNow();
+    expect(draft.getState()).toMatchObject({ phase: "saved", manual: true });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(patch).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers a retry after a failure", async () => {
+    const patch = vi.fn<DraftDeps["patch"]>().mockRejectedValueOnce(new Error("Offline")).mockResolvedValue(saved({}));
+    const draft = new EntryDraft(entry.id, entry, depsWith(patch));
+    draft.change("title", "A");
+    await draft.flush();
+
+    draft.getState().onRetry!();
+    await settle();
+    expect(draft.getState()).toMatchObject({ phase: "saved", error: null });
+    expect(draft.getState().onRetry).toBeUndefined();
+  });
+
+  it("takes fields changed elsewhere from the answer, and keeps what was typed here", async () => {
+    const { patch, calls } = manualPatch();
+    const draft = new EntryDraft(entry.id, entry, depsWith(patch));
+    draft.change("title", "Mine ");
+    const done = draft.flush();
+    calls[0].resolve(saved({ title: "Mine", body: "From the phone" }));
+    await done;
+    expect(draft.getState().entry).toMatchObject({ title: "Mine ", body: "From the phone" });
+  });
+});
+
+describe("EntryDraft fields that cannot be saved", () => {
+  const long = "x".repeat(101);
+
+  it("saves the others, keeps the text and says what is wrong", async () => {
+    const storage = memoryStorage();
+    const patch = vi.fn<DraftDeps["patch"]>().mockResolvedValue(saved({}));
+    const draft = new EntryDraft(entry.id, entry, depsWith(patch, storage));
+
+    draft.change("data", { age: long, role: "Keeper" });
+    draft.change("title", "Ines");
+    expect(draft.getState().problems.age).toContain("Age can hold 100 characters");
+    expect(await draft.flush()).toBe(false);
+
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch).toHaveBeenCalledWith(entry.id, { title: "Ines", data: { role: "Keeper" }, basedOn: entry.updatedAt });
+    expect(draft.getState()).toMatchObject({ phase: "failed", entry: { data: { age: long, role: "Keeper" } } });
+    expect(draft.getState().onRetry).toBeUndefined();
+    expect(JSON.parse(storage.map.get(storageKey(entry.id))!).fields).toEqual({ data: { age: long } });
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(patch).toHaveBeenCalledTimes(1);
+
+    draft.change("data", { ...draft.getState().entry.data, age: "40" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(patch).toHaveBeenLastCalledWith(entry.id, { data: { age: "40" }, basedOn: entry.updatedAt });
+    expect(draft.getState()).toMatchObject({ phase: "saved", problems: {} });
+    expect(storage.map.size).toBe(0);
+  });
+
+  it("names tags and long text plainly", () => {
+    const draft = new EntryDraft(entry.id, entry, depsWith(manualPatch().patch));
+    draft.change("tags", ["t".repeat(51)]);
+    expect(draft.getState().problems.tags).toContain("A tag can hold 50 characters");
+    draft.change("tags", Array.from({ length: 31 }, (_, i) => `t${i}`));
+    expect(draft.getState().problems.tags).toContain("room for 30 tags");
+    draft.change("body", "b".repeat(200_001));
+    expect(draft.getState().problems.body).toContain("Text can hold 200,000 characters");
+  });
+
+  it("finds the field the server refuses, saves the others, and stops asking", async () => {
+    const patch = vi.fn<DraftDeps["patch"]>(async (_id, body) => {
+      if (body.nodeIds) throw new ApiError("invalid", "A linked chapter could not be found in this book.");
+      return saved(body as Partial<Entry>);
+    });
+    const draft = new EntryDraft(entry.id, entry, depsWith(patch));
+    draft.change("title", "Kept");
+    draft.change("nodeIds", ["0b4ff1a4-6f0d-4f0e-9d27-0d3f4f7f5a11"]);
+    draft.change("body", "Kept too");
+
+    expect(await draft.flush()).toBe(false);
+    expect(draft.getState().problems).toEqual({ nodeIds: "A linked chapter could not be found in this book." });
+    expect(draft.unsavedKeys()).toEqual(["nodeIds"]);
+    const calls = patch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(patch).toHaveBeenCalledTimes(calls);
+
+    // Only the writer's own retry asks again.
+    draft.getState().onRetry!();
+    await settle();
+    expect(patch).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it("stops retrying an entry that was deleted elsewhere, and keeps its text", async () => {
+    const storage = memoryStorage();
+    const patch = vi.fn<DraftDeps["patch"]>().mockRejectedValue(new ApiError("not_found", "Entry could not be found."));
+    const draft = new EntryDraft(entry.id, entry, depsWith(patch, storage));
+    draft.change("body", "Still here");
+    await draft.flush();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(draft.getState().error).toContain("was deleted");
+    expect(storage.map.get(storageKey(entry.id))).toContain("Still here");
+  });
+
+  it("restores the fields of a character from storage over the saved ones", async () => {
+    const storage = memoryStorage();
+    storage.setItem(storageKey(entry.id), JSON.stringify({ fields: { data: { age: long, role: "Keeper", made_up: "x", background: 4 } } }));
+    const patch = vi.fn<DraftDeps["patch"]>().mockResolvedValue(saved({}));
+    const draft = openEntryDraft(saved({ kind: "character", data: { personality: "Calm" } }), depsWith(patch, storage));
+    expect(draft.getState().entry.data).toEqual({ personality: "Calm", age: long, role: "Keeper" });
+    await settle();
+    expect(patch).toHaveBeenCalledWith(entry.id, { data: { role: "Keeper" }, basedOn: entry.updatedAt });
+    expect(storage.map.get(storageKey(entry.id))).toContain(long);
+  });
+});
+
+describe("removing a portrait", () => {
+  const portraitAssetId = "0b4ff1a4-6f0d-4f0e-9d27-0d3f4f7f5a11";
+
+  it("sends null, also when it has to come back from storage first", async () => {
+    const storage = memoryStorage();
+    const patch = vi.fn<DraftDeps["patch"]>().mockResolvedValue(saved({ data: { portraitAssetId: null } }));
+    const ines = saved({ kind: "character", data: { portraitAssetId } });
+    const draft = new EntryDraft(entry.id, ines, depsWith(patch, storage));
+    draft.change("data", { portraitAssetId: null });
+    draft.hide();
+
+    const reopened = openEntryDraft(ines, depsWith(patch, storage));
+    expect(reopened.getState()).toMatchObject({ problems: {}, entry: { data: { portraitAssetId: null } } });
+    await settle();
+    expect(patch).toHaveBeenCalledWith(entry.id, { data: { portraitAssetId: null }, basedOn: entry.updatedAt });
   });
 });
 
@@ -270,7 +432,7 @@ describe("EntryDraft storage", () => {
 
     draft.change("title", "Still typing");
     await draft.flush();
-    expect(draft.getState().phase).toBe("error");
+    expect(draft.getState().phase).toBe("failed");
 
     draft.change("title", "Still typing more");
     expect(draft.getState().entry.title).toBe("Still typing more");

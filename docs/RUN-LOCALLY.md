@@ -17,6 +17,7 @@ Type or paste each command into a terminal and press Enter. On Windows, use **Po
 - [Create your account](#create-your-account)
 - [Use it on your phone](#use-it-on-your-phone)
 - [Change the port](#change-the-port)
+- [Go back to the old version](#go-back-to-the-old-version)
 - [Where your data is](#where-your-data-is)
 - [Remove everything](#remove-everything)
 - [Run the tests](#run-the-tests)
@@ -89,15 +90,36 @@ If you do not stop Longhand yourself, it starts again whenever Docker starts. On
 
 ### Update
 
-Make a [backup](#back-up-with-docker) first. Then get the new code with `git pull`. Without Git, download the ZIP again, unpack it to a new folder, copy your `.env` file there if you made one, and go to the new folder with `cd`. Your writing is not in the folder, so it is kept. Then:
+Do these steps in this order:
 
-```
-docker compose pull db
-docker compose build --pull --no-cache
-docker compose up -d
-```
+1. **Make a [backup](#back-up-with-docker)** and move it to another disk. It is the only way back to the old version. A file from **Download everything** in Settings does not replace it: an older Longhand may not be able to open that file.
+2. Write down which version you have now. This prints its short code:
 
-This also brings security updates for the database and for the browser that makes your PDFs. The tables are updated by themselves.
+   ```
+   git rev-parse --short HEAD
+   ```
+
+3. Get the new code:
+
+   ```
+   git pull
+   ```
+
+   Without Git, skip step 2. Download the ZIP again, unpack it to a new folder, copy your `.env` file there if you made one, and go to the new folder with `cd`. Keep the old folder. Your writing is not in either folder, so it is kept.
+
+4. Build it and start it:
+
+   ```
+   docker compose pull db
+   docker compose build --pull --no-cache
+   docker compose up -d
+   ```
+
+5. Reload Longhand in every tab and on every device where it was open.
+
+The database is upgraded by itself when Longhand starts. You do not run anything for it. If Longhand does not start, run `docker compose logs setup` to see why.
+
+This also brings security updates for the database and for the browser that makes your PDFs. If something is wrong, you can [go back to the old version](#go-back-to-the-old-version).
 
 ### Back up with Docker
 
@@ -107,7 +129,7 @@ Run these one by one. They work the same in PowerShell, on a Mac and on Linux. D
 
 ```
 docker compose exec db pg_dump -U owner --format=custom --exclude-table-data=session --exclude-table-data=verification --file=/tmp/longhand.dump longhand
-docker compose exec app tar -czf /tmp/longhand-images.tar.gz -C /data .
+docker compose exec app tar -czf /tmp/longhand-images.tar.gz --exclude=./transfers -C /data .
 docker compose cp db:/tmp/longhand.dump longhand.dump
 docker compose cp app:/tmp/longhand-images.tar.gz longhand-images.tar.gz
 docker compose exec db rm /tmp/longhand.dump
@@ -120,6 +142,8 @@ You now have two files in the Longhand folder:
 - `longhand-images.tar.gz` holds your covers and images.
 
 Move both to another disk and put the date in their names. Nothing does this for you, so choose a fixed day for it.
+
+Settings also has **Download everything**, and can save copies in [your Google Drive](GOOGLE-DRIVE.md). Those bring back your books, but not your account and settings. Use the commands above before an update.
 
 ### Restore with Docker
 
@@ -213,14 +237,34 @@ Start it with `./scripts/longhand.sh`. It builds Longhand first if the code has 
 
 ### Update
 
-Stop Longhand, make a backup, and get the new code with `git pull`. Then:
+Do these steps in this order:
 
-```bash
-pnpm install
-npx tsx scripts/migrate.ts
-```
+1. Stop Longhand: press Control-C in the window where it runs.
+2. Make a backup. It is the only way back to the old version.
 
-`npx tsx scripts/migrate.ts --dry-run` only shows what is waiting.
+   ```bash
+   npx tsx scripts/backup.ts
+   ```
+
+3. Write down which version you have now, then get the new code:
+
+   ```bash
+   git rev-parse --short HEAD
+   git pull
+   pnpm install
+   ```
+
+4. Upgrade the database. It shows what it will do and asks first. Type `y` and press Enter.
+
+   ```bash
+   npx tsx scripts/migrate.ts
+   ```
+
+   It refuses while Longhand is still running, and then changes nothing. Stop Longhand and run it again. `npx tsx scripts/migrate.ts --dry-run` only shows what is waiting.
+
+5. Start Longhand with `./scripts/longhand.sh`, then reload it in every tab and on every device where it was open.
+
+If something is wrong, you can [go back to the old version](#go-back-to-the-old-version).
 
 ### Daily backup on a Mac
 
@@ -385,6 +429,38 @@ Do this if another program already uses 3210. The port is part of the address, s
 - **Mac without Docker:** change 3210 in `scripts/longhand.sh` (it appears in several places) and in the `APP_ORIGIN` line of `.env.local`.
 
 On Windows, make the `.env` file with Notepad: `notepad .env`. Check that it was not saved as `.env.txt`.
+
+## Go back to the old version
+
+The old version cannot use the upgraded database. So going back means restoring the backup you made before the update. What you wrote after that backup is not in the old version. Export or copy it first if you want to keep it.
+
+In the commands below, put the code you wrote down before the update in place of `OLD`.
+
+**Docker:**
+
+1. Get the old code and build it:
+
+   ```
+   git checkout OLD
+   docker compose build
+   ```
+
+   Without Git, go to the old folder with `cd` and run only `docker compose build`.
+
+2. Follow [Restore with Docker](#restore-with-docker) from step 2, with the backup from before the update. Do step 5 too, so that no browser adds newer text. Step 6 starts the old version.
+
+**Mac without Docker:**
+
+1. Stop Longhand, then get the old code:
+
+   ```bash
+   git checkout OLD
+   pnpm install
+   ```
+
+2. Follow [Restore on a Mac](#restore-on-a-mac) with the backup from before the update. Do step 4 too, so that no browser adds newer text.
+
+To update again later, run `git switch main` first, then follow the update steps.
 
 ## Where your data is
 

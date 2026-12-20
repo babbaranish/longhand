@@ -1,5 +1,5 @@
 import { Client } from "pg";
-import { DATABASE_URL } from "./env";
+import { DATABASE_PORT, DATABASE_URL } from "./env";
 
 /**
  * Empties the throwaway test database. Runs only when E2E_RESET=1, because every other test cleans up
@@ -7,10 +7,10 @@ import { DATABASE_URL } from "./env";
  */
 export async function resetDatabase(address = DATABASE_URL) {
   const { hostname, port, pathname } = new URL(address);
-  if (hostname !== "127.0.0.1" || port !== "55433" || pathname !== "/longhand_test") {
-    throw new Error("Only the throwaway container (127.0.0.1:55433/longhand_test) may be reset.");
+  if (hostname !== "127.0.0.1" || port !== String(DATABASE_PORT) || pathname !== "/longhand_test") {
+    throw new Error(`Only the throwaway container (127.0.0.1:${DATABASE_PORT}/longhand_test) may be reset.`);
   }
-  const client = new Client({ host: hostname, port: 55433, database: "longhand_test", user: "longhand_app", password: "test" });
+  const client = new Client({ host: hostname, port: DATABASE_PORT, database: "longhand_test", user: "longhand_app", password: "test" });
   await client.connect();
   try {
     const { rows } = await client.query<{ name: string }>("select current_database() as name");

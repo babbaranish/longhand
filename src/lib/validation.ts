@@ -1,7 +1,7 @@
 // As a namespace, so that the browser gets only the parts that are used.
 import * as z from "zod";
 import {
-  CLOTHS, EDITOR_FONTS, ENTRY_KINDS, NODE_KINDS, PROJECT_STATUSES, PROJECT_TYPES, SECTIONS,
+  CLOTHS, EDITOR_FONTS, ENTRY_KINDS, GOAL_KINDS, NODE_KINDS, NODE_STATUSES, PROJECT_STATUSES, PROJECT_TYPES, SECTIONS,
   SHORTCUT_ACTIONS, THEMES, TOOLBAR_ITEMS, TOOL_PANELS,
 } from "./types";
 
@@ -10,7 +10,7 @@ z.config({ jitless: true });
 
 const line = (max: number) => z.string().trim().max(max);
 export const uuid = z.uuid();
-export const day = z.iso.date();
+export const day = z.iso.date().refine((value) => value >= "0001", "is not a real date"); // Postgres has no year 0.
 
 const frontMatter = z.strictObject({
   author: line(200).optional(),
@@ -34,7 +34,19 @@ const projectFields = {
 };
 export const projectCreate = z.strictObject(projectFields).partial().required({ title: true });
 export const projectUpdate = z
-  .strictObject({ ...projectFields, archived: z.boolean(), deleted: z.boolean() })
+  .strictObject({
+    ...projectFields,
+    archived: z.boolean(),
+    deleted: z.boolean(),
+    /** The long texts these edits were made to, as in nodeUpdate. */
+    was: z.strictObject({
+      description: z.string().max(5_000),
+      synopsis: z.string().max(50_000),
+      frontMatter: z.strictObject({
+        copyright: z.string().max(5_000), dedication: z.string().max(5_000), acknowledgements: z.string().max(20_000),
+      }).partial(),
+    }).partial(),
+  })
   .partial();
 
 export const nodeCreate = z.strictObject({
@@ -46,7 +58,15 @@ export const nodeCreate = z.strictObject({
   index: z.number().int().min(0).max(10_000).optional(),
 });
 export const nodeUpdate = z
-  .strictObject({ title: line(300), description: line(10_000), deleted: z.boolean() })
+  .strictObject({
+    title: line(300),
+    description: line(10_000),
+    notes: line(20_000),
+    status: z.enum(NODE_STATUSES).nullable(),
+    deleted: z.boolean(),
+    /** The text these edits were made to. If what is stored differs, nothing changes and the answer is a conflict. */
+    was: z.strictObject({ description: z.string().max(10_000), notes: z.string().max(20_000) }).partial(),
+  })
   .partial();
 export const nodeMove = z.strictObject({
   parentId: uuid.nullable(),
@@ -62,13 +82,20 @@ export const syncRequest = z.strictObject({
   stateVector: base64(512 * 1024),
   day,
 });
+/** A new draft is empty unless it copies another draft of the same chapter. */
+export const draftCreate = z.strictObject({ name: line(200).min(1, "needs a name"), copyOf: uuid.optional() });
+/** A chapter always has a primary draft, so it can be given to another draft but not taken away. */
+export const draftUpdate = z
+  .strictObject({ name: line(200).min(1, "needs a name"), isPrimary: z.literal(true), deleted: z.boolean() })
+  .partial();
 export const versionCreate = z.strictObject({ name: line(200).min(1, "needs a name") });
 
 const entryData = z
   .strictObject({
     age: line(100), role: line(200), appearance: line(10_000), personality: line(10_000),
     background: line(20_000), motivation: line(10_000), strengths: line(10_000),
-    weaknesses: line(10_000), portraitAssetId: uuid,
+    weaknesses: line(10_000), relationships: line(10_000), development: line(10_000), portraitAssetId: uuid.nullable(),
+    category: line(50),
   })
   .partial();
 const entryFields = {
@@ -90,6 +117,28 @@ export const entryUpdate = z
     /** updatedAt of the copy these edits were made to. If the saved text has moved on since, the server keeps both. */
     basedOn: z.iso.datetime(),
   })
+  .partial();
+
+const goalFields = {
+  title: line(200),
+  targetWords: z.number().int().min(1).max(5_000_000).nullable(),
+  dueOn: day.nullable(),
+};
+export const goalCreate = z
+  .strictObject({ ...goalFields, kind: z.enum(GOAL_KINDS), projectId: uuid.nullable(), nodeId: uuid.nullable() })
+  .partial()
+  .required({ kind: true })
+  .superRefine((goal, context) => {
+    const needs = (path: string, message: string) => context.addIssue({ code: "custom", path: [path], message });
+    if (goal.kind === "chapter" && !goal.nodeId) needs("nodeId", "needs a chapter");
+    if (goal.kind !== "chapter" && goal.nodeId) needs("nodeId", "is only for chapter goals");
+    if (goal.kind === "book" && !goal.projectId) needs("projectId", "needs a book");
+    if (goal.kind === "daily" && !goal.projectId) needs("projectId", "needs a book");
+    if (["daily", "weekly", "monthly"].includes(goal.kind) && !goal.targetWords) needs("targetWords", "needs a number of words");
+    if (goal.kind === "milestone" && !goal.title) needs("title", "needs a name");
+  });
+export const goalUpdate = z
+  .strictObject({ ...goalFields, paused: z.boolean(), completed: z.boolean(), deleted: z.boolean() })
   .partial();
 
 const searchFields = {
@@ -117,6 +166,7 @@ export const preferencesUpdate = z
     chaptersOpen: z.boolean(),
     shortcuts: z.record(z.enum(SHORTCUT_ACTIONS), line(40).min(1)),
     dailyGoal: z.number().int().min(0).max(100_000),
+    dailyGoalPaused: z.boolean(),
     dictionary: z.array(line(100).min(1)).max(10_000),
     ignoredRules: z.array(line(100).min(1)).max(1_000),
     underlineChecks: z.boolean(),

@@ -10,7 +10,7 @@ export const NOT_SAVED = "Not saved yet. Fix the problem beside the field.";
 const COULD_NOT_SAVE = "Could not save. Try again.";
 
 export interface QueueStatus {
-  kind: "saved" | "saving" | "error";
+  kind: "unsaved" | "saving" | "saved" | "error";
   message?: string;
   /** True while a server save keeps failing and is being retried. Drives the leave-page warning. */
   failing: boolean;
@@ -43,13 +43,15 @@ export interface DraftQueueOptions {
 export interface DraftQueue {
   /**
    * Records an edit with the PATCH body built from the draft after it. Null means the draft is not valid,
-   * so nothing is sent. Text waits debounceMs, but never longer than maxWaitMs; now sends straight away.
+   * so nothing is sent, and that is only reported once the writer leaves the field. Text waits debounceMs, but never longer than maxWaitMs; now sends straight away.
    */
   change(name: string, patch: Patch | null, now?: boolean): void;
-  /** Sends a waiting field now, for example on blur. */
+  /** Sends a waiting field now, for example on blur, or reports that it can't be sent as it is. */
   commit(name: string): void;
   /** Sends every waiting or retrying field now, at once and with keepalive, for when the page is leaving. */
   flush(): void;
+  /** Tries every failed save again now. */
+  retry(): void;
   /** Clears timers. Tests use it; the page never stops the queue, so failed saves keep retrying. */
   dispose(): void;
 }
@@ -82,7 +84,9 @@ export function createDraftQueue(options: DraftQueueOptions): DraftQueue {
     const failing = [...failures.values()].some((failure) => failure.retry);
     if (last) {
       options.onStatus({ kind: "error", message: last.message, failing });
-    } else if (inFlight > 0 || waiting.size > 0) {
+    } else if (waiting.size > 0 || [...latest.values()].some(({ patch }) => patch === null)) {
+      options.onStatus({ kind: "unsaved", failing: false });
+    } else if (inFlight > 0) {
       options.onStatus({ kind: "saving", failing: false });
     } else {
       options.onStatus({ kind: "saved", failing: false });
@@ -147,10 +151,16 @@ export function createDraftQueue(options: DraftQueueOptions): DraftQueue {
     counter += 1;
     latest.set(name, { patch, version: counter });
     if (patch) options.keep?.write(name, patch);
+    // The writer is fixing it. Whether it is right now is told again when it is sent or left.
+    if (failures.get(name)?.retry === false) failures.delete(name);
     clearTimeout(waiting.get(name));
     waiting.delete(name);
     if (now) {
       enqueue(name, false);
+      return;
+    }
+    if (!patch) {
+      emit();
       return;
     }
     const started = since.get(name) ?? Date.now();
@@ -168,7 +178,7 @@ export function createDraftQueue(options: DraftQueueOptions): DraftQueue {
 
   function commit(name: string) {
     const timer = waiting.get(name);
-    if (timer === undefined) return;
+    if (timer === undefined && latest.get(name)?.patch !== null) return;
     clearTimeout(timer);
     waiting.delete(name);
     enqueue(name, false);
@@ -189,11 +199,16 @@ export function createDraftQueue(options: DraftQueueOptions): DraftQueue {
     retrying.clear();
   }
 
+  function retry() {
+    for (const name of retrying.keys()) failures.delete(name);
+    flush();
+  }
+
   function dispose() {
     for (const timer of [...waiting.values(), ...retrying.values()]) clearTimeout(timer);
     waiting.clear();
     retrying.clear();
   }
 
-  return { change, commit, flush, dispose };
+  return { change, commit, flush, retry, dispose };
 }

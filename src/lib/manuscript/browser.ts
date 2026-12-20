@@ -21,8 +21,8 @@ function transact(db: IDBDatabase, store: string, mode: IDBTransactionMode, run:
   });
 }
 
-export const openLocal: Browser["openLocal"] = (nodeId, doc): LocalCopy => {
-  const persistence = new IndexeddbPersistence(PREFIX + nodeId, doc);
+export const openLocal: Browser["openLocal"] = (documentId, doc): LocalCopy => {
+  const persistence = new IndexeddbPersistence(PREFIX + documentId, doc);
   let gone = false;
   let writeFailed = false;
   let repair: Promise<void> | null = null;
@@ -148,24 +148,24 @@ const marks: Marks = {
 const browser: Browser = {
   openLocal,
   marks,
-  openChannel(nodeId, receive) {
-    const channel = new BroadcastChannel(PREFIX + nodeId);
+  openChannel(documentId, receive) {
+    const channel = new BroadcastChannel(PREFIX + documentId);
     channel.onmessage = (event) => receive(event.data);
     return { post: (message) => channel.postMessage(message), close: () => channel.close() };
   },
-  send(nodeId, request, closing) {
+  send(documentId, request, closing) {
     const keepalive = closing && JSON.stringify(request).length < KEEPALIVE_LIMIT;
-    return api<SyncResponse>(`/api/documents/${nodeId}/sync`, { body: request, keepalive });
+    return api<SyncResponse>(`/api/documents/${documentId}/sync`, { body: request, keepalive });
   },
-  async localNodeIds() {
+  async localDocumentIds() {
     if (typeof indexedDB === "undefined") return [];
     const names = (await indexedDB.databases()).map((database) => database.name ?? "");
     return names.filter((name) => name.startsWith(PREFIX)).map((name) => name.slice(PREFIX.length));
   },
   // Open windows close their connection when asked to, so this waits for them instead of failing.
-  deleteLocal: (nodeId) =>
+  deleteLocal: (documentId) =>
     new Promise((resolve, reject) => {
-      const request = indexedDB.deleteDatabase(PREFIX + nodeId);
+      const request = indexedDB.deleteDatabase(PREFIX + documentId);
       request.onsuccess = () => resolve();
       request.onerror = () => reject(request.error);
     }),

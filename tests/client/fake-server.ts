@@ -7,6 +7,9 @@ export class FakeServer {
   doc = new Y.Doc();
   revision = 0;
   requests: SyncRequest[] = [];
+  savedAt = new Date(0).toISOString();
+  today = { project: 0, all: 0 };
+  count = (doc: Y.Doc) => textOf(doc).split(/\s+/).filter(Boolean).length;
   /** Runs instead of, before or after the merge. Calls `merge` to let the update through. */
   intercept: ((merge: () => SyncResponse) => SyncResponse | Promise<SyncResponse>) | null = null;
 
@@ -28,12 +31,17 @@ export class FakeServer {
   private merge(request: SyncRequest): SyncResponse {
     const before = Y.encodeStateAsUpdate(this.doc);
     if (request.update) Y.applyUpdate(this.doc, fromBase64(request.update));
-    if (Buffer.compare(before, Y.encodeStateAsUpdate(this.doc)) !== 0) this.revision++;
+    if (Buffer.compare(before, Y.encodeStateAsUpdate(this.doc)) !== 0) {
+      this.revision++;
+      this.savedAt = new Date().toISOString();
+    }
     return {
       update: toBase64(Y.encodeStateAsUpdate(this.doc, fromBase64(request.stateVector))),
       revision: this.revision,
-      wordCount: this.text.split(/\s+/).filter(Boolean).length,
+      wordCount: this.count(this.doc),
       projectWordCount: 100,
+      savedAt: this.savedAt,
+      today: this.today,
       // Yjs holds back edits whose predecessors are missing.
       ...(this.doc.store.pendingStructs ? { resend: true as const } : {}),
     };

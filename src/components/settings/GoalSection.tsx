@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Field, Input } from "@/components/ui";
+import { Field, Input, Switch } from "@/components/ui";
 import type { Preferences } from "@/lib/types";
 import { Section } from "./PageFrame";
 import type { SavePreferences } from "./usePreferences";
@@ -22,7 +22,7 @@ export function GoalSection({ prefs, save }: { prefs: Preferences; save: SavePre
 
   return (
     <Section id="goal" title="Daily goal">
-      <Field label="Words a day" hint="Set to 0 to turn the goal off." error={error ?? undefined}>
+      <Field label="Words a day" hint="In every book together. Set to 0 to turn the goal off." error={error ?? undefined}>
         <Input
           type="number"
           inputMode="numeric"
@@ -37,6 +37,13 @@ export function GoalSection({ prefs, save }: { prefs: Preferences; save: SavePre
           }}
         />
       </Field>
+      {prefs.dailyGoal > 0 && (
+        <Switch
+          label="Pause the daily goal"
+          checked={prefs.dailyGoalPaused}
+          onChange={(dailyGoalPaused) => void save({ dailyGoalPaused })}
+        />
+      )}
     </Section>
   );
 }

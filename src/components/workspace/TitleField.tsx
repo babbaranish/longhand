@@ -1,15 +1,18 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type Ref } from "react";
 import styles from "./workspace.module.css";
 
 /** Key by chapter. Saves on blur or Enter, and also when the chapter or the page is left in the middle of a title. */
 export function TitleField({
-  title, fallback, onRename, onEnter,
+  ref, title, fallback, onRename, onTyping, onEnter,
 }: {
+  ref: Ref<{ save(): void }>;
   title: string;
   fallback: string;
   onRename(title: string): void;
+  /** true while there is a title that was not handed on yet */
+  onTyping(typing: boolean): void;
   onEnter(): void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -19,8 +22,11 @@ export function TitleField({
     const next = unsaved.current?.replace(/\s+/g, " ").trim();
     unsaved.current = null;
     setDraft(null);
-    if (next !== undefined && next !== title) onRename(next);
+    if (next === undefined) return;
+    onTyping(false);
+    if (next !== title) onRename(next);
   }
+  useImperativeHandle(ref, () => ({ save }));
   const saveOnLeaving = useEffectEvent(save);
   useEffect(() => {
     const leave = () => saveOnLeaving();
@@ -45,6 +51,7 @@ export function TitleField({
         onChange={(event) => {
           unsaved.current = event.target.value;
           setDraft(event.target.value);
+          onTyping(true);
         }}
         onBlur={save}
         onKeyDown={(event) => {

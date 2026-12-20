@@ -245,15 +245,22 @@ export function checksPlugin(options: ChecksOptions): Plugin<ChecksState> {
           if (id !== value.activeId) set(view, { activeId: id });
           return false;
         }
-        // The space after a word at the end of a line has the word's position too.
-        const onWord = (event.target as Element).closest(".check");
-        const card = value.cards && view.editable && onWord && id ? { id, focus: false } : null;
+        const card = cardFor(view, position, event);
         if (card || value.card) set(view, { card });
         return false;
       },
     },
     view: (view) => new Checker(view),
   });
+}
+
+/** The card that a click in the text opens. Null also where this editor has no checks. */
+export function cardFor(view: EditorView, position: number, event: MouseEvent): ChecksState["card"] {
+  const value = key.getState(view.state);
+  if (!value?.cards || value.panel || !view.editable) return null;
+  // The space after a word at the end of a line has the word's position too.
+  const id = (event.target as Element).closest(".check") && idAt(value.marks, position);
+  return id ? { id, focus: false } : null;
 }
 
 /** Runs the checks after a pause and puts the answers into the plugin's state. */

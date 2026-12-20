@@ -2,7 +2,7 @@ import {
   addAuthenticator, createAccount, expect, hasAccount, loadAccount, SIGNED_OUT, signedInState, signIn, takeRecoveryCode, test,
 } from "./fixtures";
 import { resetDatabase } from "./reset";
-import { ORIGIN, SCREENS_DIR, SETUP_CODE } from "./env";
+import { ORIGIN, SCREENS_DIR, SETUP_CODE, PORT } from "./env";
 
 const REFUSED = /Failed to load resource.* 401 /;
 
@@ -31,6 +31,9 @@ test("setting up makes one passkey, shows the codes once and lands on an empty s
   await expect(page.getByRole("alert").filter({ hasText: "That setup code is not right. Paste only the part after SETUP_CODE=, without spaces." })).toBeVisible();
 
   await expect(page.getByLabel("Setup code")).not.toHaveAttribute("type", "password");
+  // Said under the field, which has the focus.
+  await expect(page.getByLabel("Setup code")).toBeFocused();
+  await expect(page.getByLabel("Setup code")).toHaveAccessibleDescription(/^That setup code is not right\./);
 
   // The whole line from the settings file works too.
   const codes = await createAccount(page, `SETUP_CODE=${SETUP_CODE}`);
@@ -62,8 +65,8 @@ test("pages send a signed-out visitor to sign in", async ({ page }) => {
 });
 
 test("other names for this machine are refused", async ({ page, request, allowed }) => {
-  allowed.push(/ 421 /, /another host: http:\/\/(localhost|127\.0\.0\.1):3211$/);
-  for (const address of ["http://localhost:3211", "http://127.0.0.1:3211"]) {
+  allowed.push(/ 421 /, new RegExp(`another host: http://(localhost|127\\.0\\.0\\.1):${PORT}$`));
+  for (const address of [`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]) {
     for (const path of ["/", "/sign-in", "/api/projects"]) {
       expect((await request.get(`${address}${path}`)).status(), `${address}${path}`).toBe(421);
     }

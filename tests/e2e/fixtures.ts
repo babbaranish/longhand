@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { test as base, expect, type APIRequestContext, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import * as Y from "yjs";
 import { fromBase64, toBase64 } from "@/lib/base64";
-import { DEFAULT_PREFERENCES, YJS_FIELD, type DocumentState, type Project, type TreeNode } from "@/lib/types";
+import { DEFAULT_PREFERENCES, YJS_FIELD, type DocumentState, type Entry, type Goal, type Project, type TreeNode } from "@/lib/types";
 import { localDay } from "@/lib/words";
 import { ORIGIN, SETUP_CODE, WORK_DIR } from "./env";
 
@@ -207,13 +207,15 @@ export class Api {
     return (await this.document(nodeId)).getXmlFragment(YJS_FIELD).toArray().map(read).join("\n");
   }
 
-  /** Takes every book off the shelf and puts the settings back. */
+  /** Takes away every book, the notes without a book and the goals, and puts the settings back. */
   async startFresh() {
     for (const view of ["active", "archived"]) {
       for (const { id } of await this.call<Project[]>("GET", `/api/projects?view=${view}`)) {
         await this.call("PATCH", `/api/projects/${id}`, { deleted: true });
       }
     }
+    for (const { id } of await this.call<Entry[]>("GET", "/api/entries")) await this.call("PATCH", `/api/entries/${id}`, { deleted: true });
+    for (const { id } of await this.call<Goal[]>("GET", "/api/goals")) await this.call("PATCH", `/api/goals/${id}`, { deleted: true });
     await this.call("PATCH", "/api/preferences", DEFAULT_PREFERENCES);
   }
 }

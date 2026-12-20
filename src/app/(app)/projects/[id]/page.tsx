@@ -11,7 +11,6 @@ import { requireUserId } from "@/server/session";
 
 interface Props {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ node?: string | string[] }>;
 }
 
 /** Read once for both the tab's title and the page. */
@@ -30,9 +29,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: (await findProject((await params).id)).title };
 }
 
-export default async function WorkspacePage({ params, searchParams }: Props) {
+export default async function WorkspacePage({ params }: Props) {
   const { id } = await params;
-  const { node } = await searchParams;
   const project = await findProject(id);
   const userId = await requireUserId();
   const [tree, preferences] = await Promise.all([
@@ -41,7 +39,5 @@ export default async function WorkspacePage({ params, searchParams }: Props) {
     // Only puts the book in order on the shelf. Not worth keeping the writer from the text.
     touchProject(userId, id).catch(() => {}),
   ]);
-  return (
-    <Workspace key={id} project={project} tree={tree} preferences={preferences} asked={typeof node === "string" ? node : null} />
-  );
+  return <Workspace key={id} project={project} tree={tree} preferences={preferences} />;
 }

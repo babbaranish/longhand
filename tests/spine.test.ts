@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseTarget, progressSentence } from "@/components/shelf/format";
-import { isDoublePress, lettering, spineHeight, spineThickness, stepBook, targetGap } from "@/lib/spine";
+import { isDoublePress, lettering, spineHeight, spineThickness, standsUpright, stepBook, targetGap } from "@/lib/spine";
 import { PROJECT_TYPES } from "@/lib/types";
 
 describe("spineThickness", () => {
@@ -74,6 +74,13 @@ describe("lettering", () => {
   });
 });
 
+describe("standsUpright", () => {
+  it("is only for wide scripts, not for curly quotes", () => {
+    expect(standsUpright("潮の道")).toBe(true);
+    expect(standsUpright("The Keeper’s “Salt” Road")).toBe(false);
+  });
+});
+
 // Two rows of three books, each 50 wide with a 2px gap.
 const books = [0, 400].flatMap((top) => [0, 52, 104].map((left) => ({ left, top, width: 50 })));
 
@@ -103,7 +110,7 @@ describe("isDoublePress", () => {
 });
 
 describe("progressSentence", () => {
-  const stats = (today: number, streak: number) => ({ today, streak, week: 0, days: [] });
+  const stats = (today: number, streak: number) => ({ today, streak, week: 0, month: 0, days: [] });
   it("says what is written, what is left and the run of days", () => {
     expect(progressSentence(stats(420, 6), 500)).toBe("420 words today, 80 to go. 6 days in a row.");
     expect(progressSentence(stats(1, 1), 500)).toBe("1 word today, 499 to go.");

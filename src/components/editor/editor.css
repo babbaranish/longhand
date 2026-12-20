@@ -133,9 +133,12 @@ img.ProseMirror-separator { display: inline !important; border: 0 !important; ma
   box-shadow: 0 2px 8px -2px var(--shadow);
 }
 
+/* It stands at the edge of the page, which would cut off half of a centred tooltip. */
+.comment-button span[aria-hidden] { inset-inline: auto 0; translate: none; }
+
 /* Toolbar */
 .editor-toolbar { position: relative; }
-.editor-toolbar-row { display: flex; align-items: center; }
+.editor-toolbar-row { display: flex; align-items: center; column-gap: 0.5rem; container-type: inline-size; }
 
 .editor-popover {
   z-index: 30;
@@ -166,6 +169,16 @@ img.ProseMirror-separator { display: inline !important; border: 0 !important; ma
 
 @media (width >= 48rem) {
   .editor-toolbar-row { flex-wrap: wrap; justify-content: center; }
+  /* It has said its piece once the form it opens is there. */
+  .editor-toolbar-row button[aria-expanded="true"] + [aria-hidden] { display: none; }
+  /* The last one may stand at the edge of the page, which would cut off half of a centred tooltip. */
+  .editor-toolbar-row > :last-child > :last-child > [aria-hidden] { inset-inline: auto 0; translate: none; }
+}
+/* With the chapters and a panel open beside the page, every button still fits on one line. Fingers keep the full size. */
+@media (width >= 48rem) and (pointer: fine) {
+  @container (width < 45rem) {
+    .editor-toolbar-row > * > span > button { inline-size: 2rem; }
+  }
 }
 
 @media (width < 48rem) {

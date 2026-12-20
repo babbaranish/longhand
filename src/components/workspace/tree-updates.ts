@@ -1,12 +1,12 @@
 // What each change makes of the tree, so it can be shown before the server answers. Follows src/server/services/nodes.ts.
 import type { Place } from "@/lib/outline";
-import { childrenOf, flatten } from "@/lib/tree";
-import type { TreeNode } from "@/lib/types";
+import { childrenOf, flatten, holdsChapters, siblingsOf } from "@/lib/tree";
+import { TEXT_KINDS, type TreeNode } from "@/lib/types";
 
-/** Puts a node at an index among its new siblings. Replaces the node when it is already there. */
+/** Puts a node at an index among its new siblings, plot points among plot points. Replaces the node when it is already there. */
 export function placeNode(tree: TreeNode[], node: TreeNode, index: number): TreeNode[] {
   const others = tree.filter((n) => n.id !== node.id);
-  const siblings = childrenOf(others, node.parentId, node.section);
+  const siblings = siblingsOf(others, node.parentId, node.section, node.kind);
   siblings.splice(index, 0, node);
   const positions = new Map(siblings.map((n, position) => [n.id, position]));
   return [...others, node].map((n) => {
@@ -38,7 +38,7 @@ export function removeNode(tree: TreeNode[], id: string): TreeNode[] {
 export const putBack = (tree: TreeNode[], removed: TreeNode[]): TreeNode[] =>
   [...tree, ...removed.filter((gone) => !tree.some((n) => n.id === gone.id))];
 
-const hasText = (node: TreeNode) => node.kind !== "part";
+const hasText = (node: TreeNode) => TEXT_KINDS.includes(node.kind);
 
 /** What to open when a node goes: the next text in its section, else the one before it, else any other. */
 export function neighbourOf(tree: TreeNode[], id: string): TreeNode | null {
@@ -55,14 +55,15 @@ function firstText(tree: TreeNode[]): TreeNode | null {
 }
 
 export function startNode(tree: TreeNode[], asked: string | null, last: string | null): string | null {
-  const known = [asked, last].find((id) => tree.some((n) => n.id === id));
-  return known ?? (firstText(tree) ?? tree[0])?.id ?? null;
+  const order = flatten(tree);
+  const known = [asked, last].find((id) => order.some((n) => n.id === id));
+  return known ?? (firstText(tree) ?? order[0])?.id ?? null;
 }
 
-/** The same place "Add chapter" in the chapter list picks: the part in use, else the last one. */
+/** The same place "Add chapter" in the chapter list picks: the act or part in use, else the last one. */
 export function newChapterParent(tree: TreeNode[], activeId: string | null): string | null {
   const byId = new Map(tree.map((n) => [n.id, n]));
-  for (let n = byId.get(activeId ?? ""); n; n = byId.get(n.parentId ?? "")) if (n.kind === "part") return n.id;
+  for (let n = byId.get(activeId ?? ""); n; n = byId.get(n.parentId ?? "")) if (holdsChapters(n.kind)) return n.id;
   const last = childrenOf(tree, null, "body").at(-1);
-  return last?.kind === "part" ? last.id : null;
+  return last && holdsChapters(last.kind) ? last.id : null;
 }

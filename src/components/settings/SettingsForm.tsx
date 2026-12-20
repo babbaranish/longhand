@@ -1,10 +1,11 @@
 "use client";
+import { BackupSection } from "@/components/backup/BackupSection";
+import { SaveStatus } from "@/components/ui";
 import type { Preferences } from "@/lib/types";
 import { AppearanceSection } from "./AppearanceSection";
 import { ChecksSection } from "./ChecksSection";
 import { GoalSection } from "./GoalSection";
 import { PageFrame, type SectionLink } from "./PageFrame";
-import { SaveStatus } from "./SaveStatus";
 import { SecuritySection } from "./SecuritySection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { ToolbarSection } from "./ToolbarSection";
@@ -16,23 +17,33 @@ const SECTIONS: SectionLink[] = [
   { id: "writing", label: "Writing" },
   { id: "toolbar", label: "Toolbar" },
   { id: "shortcuts", label: "Shortcuts" },
-  { id: "goal", label: "Daily goal" },
   { id: "checks", label: "Writing checks" },
+  { id: "goal", label: "Daily goal" },
+  { id: "backup", label: "Backup" },
   { id: "security", label: "Security" },
 ];
 
 export function SettingsForm({ initial }: { initial: Preferences }) {
-  const { prefs, save, preview, state } = usePreferences(initial);
+  const { prefs, save, preview, saveInfo } = usePreferences(initial);
 
   return (
-    <PageFrame backHref="/" backLabel="Back to shelf" title="Settings" sections={SECTIONS}>
-      <SaveStatus state={state} />
+    <PageFrame
+      backHref="/"
+      backLabel="Back to shelf"
+      title="Settings"
+      sections={SECTIONS}
+      // Why a change was undone gets a line of its own here, instead of being cut off.
+      status={
+        <SaveStatus info={saveInfo} className="flex-wrap py-1 *:data-reason:basis-full *:data-reason:whitespace-normal" />
+      }
+    >
       <AppearanceSection prefs={prefs} save={save} />
       <WritingSection prefs={prefs} save={save} preview={preview} />
       <ToolbarSection prefs={prefs} save={save} />
       <ShortcutsSection prefs={prefs} save={save} />
-      <GoalSection prefs={prefs} save={save} />
       <ChecksSection prefs={prefs} save={save} />
+      <GoalSection prefs={prefs} save={save} />
+      <BackupSection />
       <SecuritySection />
     </PageFrame>
   );

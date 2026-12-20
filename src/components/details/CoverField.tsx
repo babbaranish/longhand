@@ -41,7 +41,7 @@ export function CoverField({ projectId, form }: { projectId: string; form: Draft
           className="w-32 rounded-sm shadow-lift"
         />
       ) : (
-        <p className="text-sm text-ink-soft">No cover yet. Choose an image to show on the shelf.</p>
+        <p className="text-sm text-ink-soft">No cover image yet. Without one, your library shows the title on the cloth colour.</p>
       )}
       <div className="flex flex-wrap gap-2">
         <Button ref={choose} variant="outline" busy={busy} onClick={() => input.current?.click()}>

@@ -60,8 +60,8 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
         </p>
       </div>
       <div className="mt-6 grid justify-items-start gap-4 print:hidden">
-        <label className="flex items-center gap-3 max-md:min-h-11">
-          <input type="checkbox" className="size-4" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+        <label className="flex items-center gap-3 touch:min-h-11">
+          <input type="checkbox" className="size-4 shrink-0 touch:size-5" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
           <span>I have saved these</span>
         </label>
         <Button disabled={!saved} onClick={onDone}>

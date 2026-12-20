@@ -17,6 +17,7 @@ const project = {
   targetWords: null,
   wordCount: 0,
   coverAssetId: null,
+  chapterCount: 0,
   frontMatter: {
     author: "Ada",
     copyright: "Copyright 2026 Ada",
@@ -39,6 +40,9 @@ function node(id: string, overrides: Partial<TreeNode>): TreeNode {
     kind: "chapter",
     title: "",
     description: "",
+    notes: "",
+    status: null,
+    documentId: id,
     position: 0,
     wordCount: 0,
     updatedAt: "2026-12-01T00:00:00.000Z",

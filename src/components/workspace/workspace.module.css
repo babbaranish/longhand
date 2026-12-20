@@ -17,15 +17,66 @@
  */
 .desk [data-fades], .desk :global(.editor-toolbar-row) { transition: opacity 400ms var(--ease-out); }
 @media not (prefers-contrast: more) {
-  .desk[data-calm] [data-fades]:not(:focus-within, :has([data-trouble], [role="alert"], :is(p, span):global(.text-danger))),
+  .desk[data-calm] [data-fades]:not(:focus-within, :has([data-trouble], [role="alert"], :is(p, span, div):global(.text-danger))),
   .desk[data-calm] :global(.editor-toolbar-row):not(:focus-within) { opacity: 0.7; }
 }
 
+/* An iPhone lays its keyboard over the page without making it shorter. Elsewhere this is 0. See keyboard.ts. */
+.desk { padding-block-end: var(--keyboard, 0px); }
 /*
- * Below this width Search and Checks lie over the lower part of the screen. The page ends where they start, rather than
- * running on underneath, so whatever scrolls a match or a finding into view brings it to the part that can be seen.
+ * Below lg Search and Checks lie over the lower part of the screen. The page ends where they start, rather than running
+ * on underneath, so whatever scrolls a match or a finding into view brings it to the part that can be seen. The height is
+ * the one in Sheet.tsx. A phone held sideways has them at its right edge instead.
  */
-.shared { padding-block-end: 45dvh; }
+.shared { padding-block-end: calc(var(--keyboard, 0px) + max(45dvh, min(18rem, 100dvh - 4rem))); }
+@media (height < 30rem) and (width >= 35rem) {
+  .shared { padding-block-end: var(--keyboard, 0px); padding-inline-end: min(22rem, 60vw); }
+}
+
+/* The formatting toolbar. Below md it is fixed to the bottom, see editor.css. */
+.format { z-index: 10; }
+@media (width >= 48rem) {
+  .format { position: sticky; inset-block-start: 0; padding-block: 0.25rem; background: var(--page); }
+}
+/* With so few lines in sight, the toolbar scrolls away with them. */
+@media (height < 30rem) { .format { position: static; } }
+
+/* The bar at the bottom of a phone. It is a part of the page's column, so no line of the text is ever behind it. */
+.places {
+  --room: 3.25rem;
+  display: none;
+  flex-shrink: 0;
+  block-size: calc(var(--room) + env(safe-area-inset-bottom));
+  padding-block-end: env(safe-area-inset-bottom);
+  padding-inline: max(0.125rem, env(safe-area-inset-left)) max(0.125rem, env(safe-area-inset-right));
+  border-block-start: 1px solid var(--line);
+  background: var(--rail);
+}
+@media (width < 48rem) {
+  .desk:not([data-keyboard]) .places { display: flex; }
+  .desk:not([data-keyboard]):has(.places) :global(.editor-toolbar) {
+    inset-block-end: calc(3.25rem + env(safe-area-inset-bottom));
+    padding-block-end: 0;
+  }
+}
+@media (width < 48rem) and (height < 30rem) {
+  .places { --room: 2.75rem; }
+  .placeName { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* Both bars together would leave a few lines. The toolbar comes with the cursor. */
+  .desk:not([data-keyboard]):has(.places) :global(.editor-toolbar) { inset-block-end: calc(2.75rem + env(safe-area-inset-bottom)); }
+  .desk:not(:has(:global(:is(.manuscript, .editor-toolbar)):focus-within)) :global(.editor-toolbar) { display: none; }
+}
+/* The keyboard leaves only a few lines, so they all go to the text. What went wrong still has its own line. */
+@media (height < 25rem) { .desk[data-keyboard]:has(:global(.manuscript):focus-within) > header { display: none; } }
+
+/* Too narrow for one row: how it is saved goes below the book's title. */
+@media (width < 40rem) {
+  .barItems { flex-wrap: wrap; }
+  .status { order: 1; flex-basis: 100%; padding-inline: 0.75rem; }
+}
+
+/* Room for the last line at a comfortable height, and the links to the next chapter in reach below it. */
+.desk :global(.manuscript) { padding-block-end: 32vh; }
 
 /* A tooltip has said its piece once its button is pressed, and would cover the panel that opens below it. */
 .bar button[data-pressed] + [aria-hidden] { display: none; }
@@ -46,7 +97,7 @@
   .desk > :not(:has(main)), .desk > div > :not(main), .table,
   :global(body):has(.desk) > :global([popover]) { display: none; }
   /* Boxes that scroll or stretch would cut the text off after the first page. */
-  .desk, .desk > div:has(main), .desk main, .desk main > div { display: block; block-size: auto; overflow: visible; }
+  .desk, .desk > div:has(main), .desk main:not([hidden]), .desk main:not([hidden]) > div { display: block; block-size: auto; overflow: visible; }
   .desk .sheet { box-shadow: none; }
 
   .desk :global(.manuscript-page) { max-inline-size: none; }

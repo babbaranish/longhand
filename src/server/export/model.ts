@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { holdsChapters } from "@/lib/tree";
 import type { Project, TreeNode } from "@/lib/types";
 import { toJSON } from "@/server/manuscript/yjs";
 import { getProject } from "@/server/services/projects";
@@ -22,7 +23,7 @@ export interface BookChapter {
   scenes: JSONContent[];
 }
 
-/** A part, or the chapters that sit outside any part (title null). */
+/** An act or a part, which print the same, or the chapters that sit outside both (title null). */
 export interface BookPart {
   title: string | null;
   chapters: BookChapter[];
@@ -62,7 +63,7 @@ export async function loadBook(userId: string, projectId: string): Promise<Book>
   return buildBook(project, tree, contents, images);
 }
 
-/** Pure: the book's order and numbering from the flat tree and the text of each node. */
+/** Pure: the book's order and numbering from the flat tree and the text of each node. Plot points, summaries, notes and status stay out. */
 export function buildBook(
   project: Project,
   tree: TreeNode[],
@@ -97,7 +98,7 @@ export function buildBook(
   let loose: BookPart | null = null;
   let number = 0;
   for (const node of roots("body")) {
-    if (node.kind === "part") {
+    if (holdsChapters(node.kind)) {
       loose = null;
       const chapters = childrenOf(node.id)
         .filter((n) => n.kind === "chapter")

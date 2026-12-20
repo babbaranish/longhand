@@ -10,6 +10,7 @@ import { localDay } from "@/lib/words";
 import { type Db, schema } from "@/server/db";
 import { emptyState, toPlainText } from "@/server/manuscript/yjs";
 import type * as Documents from "@/server/services/documents";
+import type * as Drafts from "@/server/services/drafts";
 import type * as Versions from "@/server/services/versions";
 import { body, client, el, p, stateOf, textIn, write } from "../manuscript/helpers";
 
@@ -21,6 +22,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
   let pool: Pool;
   let testDb: Db;
   let docs: typeof Documents;
+  let drafts: typeof Drafts;
   let versions: typeof Versions;
   let book: string;
   let chapter: string;
@@ -31,6 +33,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
     // db() reuses this instance, so the services run against the test database.
     (globalThis as unknown as { longhandDb?: unknown }).longhandDb = testDb;
     docs = await import("@/server/services/documents");
+    drafts = await import("@/server/services/drafts");
     versions = await import("@/server/services/versions");
     await testDb.insert(schema.user).values([
       { id: owner, name: "Owner", email: `${owner}@test.invalid` },
@@ -51,25 +54,26 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
 
   async function addNode(kind: "chapter" | "part") {
     const [{ id }] = await testDb.insert(schema.nodes).values({ projectId: book, kind, position: 0 }).returning({ id: schema.nodes.id });
+    if (kind === "chapter") await testDb.transaction((tx) => drafts.firstDraft(tx, id));
     return id;
   }
 
   /** One window saving: sends everything it has and takes what it is missing. */
-  async function save(window: Y.Doc, nodeId = chapter) {
-    const result = await docs.syncDocument(owner, nodeId, { update: stateOf(window), stateVector: Y.encodeStateVector(window), day });
+  async function save(window: Y.Doc, documentId = chapter) {
+    const result = await docs.syncDocument(owner, documentId, { update: stateOf(window), stateVector: Y.encodeStateVector(window), day });
     Y.applyUpdate(window, result.update);
     return result;
   }
-  const saved = async (nodeId = chapter) => toPlainText(fromBase64((await docs.getDocument(owner, nodeId)).state));
+  const saved = async (documentId = chapter) => toPlainText(fromBase64((await docs.getDocument(owner, documentId)).state));
   const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
   const days = () => testDb.select().from(schema.writingDays).where(eq(schema.writingDays.projectId, book));
   const age = (minutes: number) =>
-    pool.query(`update document_versions set created_at = created_at - make_interval(mins => $1) where node_id = $2`, [minutes, chapter]);
+    pool.query(`update document_versions set created_at = created_at - make_interval(mins => $1) where document_id = $2`, [minutes, chapter]);
 
   it("gives an empty chapter before anything is saved", async () => {
     const doc = await docs.getDocument(owner, chapter);
     expect(fromBase64(doc.state)).toEqual(emptyState());
-    expect(doc).toMatchObject({ nodeId: chapter, revision: 0, wordCount: 0 });
+    expect(doc).toMatchObject({ documentId: chapter, nodeId: chapter, revision: 0, wordCount: 0 });
   });
 
   it("saves text and updates the chapter, the book and the day", async () => {
@@ -83,10 +87,32 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
     expect(project.wordCount).toBe(2);
   });
 
+  it("answers with when it was saved and the day's words, for this book and for all", async () => {
+    const writer = randomUUID();
+    await testDb.insert(schema.user).values({ id: writer, name: "Writer", email: `${writer}@test.invalid` });
+    const [a, b] = await testDb
+      .insert(schema.projects).values([{ userId: writer, title: "A" }, { userId: writer, title: "B" }]).returning();
+    const [x, y] = await testDb
+      .insert(schema.nodes)
+      .values([a, b].map(({ id }) => ({ projectId: id, kind: "chapter" as const, position: 0 })))
+      .returning();
+    for (const { id } of [x, y]) await testDb.transaction((tx) => drafts.firstDraft(tx, id));
+    const send = (id: string, window: Y.Doc) =>
+      docs.syncDocument(writer, id, { update: stateOf(window), stateVector: new Uint8Array([0]), day });
+
+    const window = write(client(), p("One two."));
+    expect((await send(x.id, window)).today).toEqual({ project: 2, all: 2 });
+    const second = await send(y.id, write(client(), p("Three four five.")));
+    expect(second.today).toEqual({ project: 3, all: 5 });
+    expect(second.savedAt).toBe((await docs.getDocument(writer, y.id)).savedAt);
+    expect((await send(x.id, window)).today).toEqual({ project: 2, all: 5 });
+    await testDb.delete(schema.user).where(eq(schema.user.id, writer));
+  });
+
   it("does not write when nothing is new", async () => {
     const window = write(client(), p("Once."));
-    await save(window);
-    expect(await save(window)).toMatchObject({ revision: 1, wordCount: 1, projectWordCount: 1 });
+    const { savedAt } = await save(window);
+    expect(await save(window)).toMatchObject({ revision: 1, wordCount: 1, projectWordCount: 1, savedAt });
     const pulled = await docs.syncDocument(owner, chapter, { update: new Uint8Array(), stateVector: new Uint8Array([0]), day });
     expect(pulled.revision).toBe(1);
     expect(toPlainText(pulled.update)).toBe("Once.");
@@ -106,7 +132,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
     await save(window);
     const stale = stateOf(window);
     await save(write(window, p("Second.")));
-    await testDb.transaction((tx) => docs.writeState(tx, { userId: owner, nodeId: chapter, projectId: book, state: stale, day }));
+    await testDb.transaction((tx) => docs.writeState(tx, { userId: owner, documentId: chapter, state: stale, day }));
     expect(await saved()).toBe("First.\n\nSecond.");
   });
 
@@ -136,8 +162,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
     expect((await docs.readStates(owner, book)).size).toBe(1);
 
     const part = await addNode("part");
-    await expect(docs.getDocument(owner, part)).rejects.toMatchObject({ code: "invalid" });
-    await expect(docs.syncDocument(owner, part, input)).rejects.toMatchObject({ code: "invalid" });
+    await expect(docs.getDocument(owner, part)).rejects.toMatchObject(missing);
+    await expect(docs.syncDocument(owner, part, input)).rejects.toMatchObject(missing);
+    await expect(docs.syncDocument(owner, randomUUID(), input)).rejects.toMatchObject(missing);
     await expect(
       docs.syncDocument(owner, chapter, { ...input, update: new Uint8Array([255, 255, 255]) }),
     ).rejects.toMatchObject({ code: "invalid" });
@@ -314,13 +341,13 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
     const window = write(client(), p("Text."));
     await save(window);
     const old = (kind: "auto" | "named") => ({
-      nodeId: chapter, kind, state: emptyState(), wordCount: 0, createdAt: new Date(Date.UTC(2020, 0, 1, 10)),
+      documentId: chapter, kind, state: emptyState(), wordCount: 0, createdAt: new Date(Date.UTC(2020, 0, 1, 10)),
     });
     await testDb.insert(schema.documentVersions).values([old("auto"), old("auto"), old("auto"), old("named"), old("named")]);
     await save(write(window, p("Again.")));
     const count = async (kind: "auto" | "named") =>
       (await testDb.select({ id: schema.documentVersions.id }).from(schema.documentVersions)
-        .where(and(eq(schema.documentVersions.nodeId, chapter), eq(schema.documentVersions.kind, kind)))).length;
+        .where(and(eq(schema.documentVersions.documentId, chapter), eq(schema.documentVersions.kind, kind)))).length;
     expect(await count("auto")).toBe(2); // the new one and one for that week in 2020
     expect(await count("named")).toBe(2);
   });

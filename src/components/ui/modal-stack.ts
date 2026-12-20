@@ -22,6 +22,18 @@ export function subscribeModals(listener: () => void): () => void {
   };
 }
 
+/** Closes the menu or dialog that is open inside another dialog, such as a drawer. False when there is none. */
+export function closeInner(): boolean {
+  const menu = document.querySelector<HTMLElement>('dialog[open] [role="menu"]:popover-open');
+  if (menu) {
+    menu.hidePopover();
+    return true;
+  }
+  const dialog = [...document.querySelectorAll<HTMLDialogElement>("dialog[open] dialog[open]")].at(-1);
+  dialog?.close();
+  return dialog !== undefined;
+}
+
 export function topModal(): HTMLDialogElement | null {
   return stack[stack.length - 1] ?? null;
 }

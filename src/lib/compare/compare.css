@@ -1,0 +1,39 @@
+/* Never colour alone: what is only in the right draft is underlined, what is only in the left is struck through. */
+.compare-words {
+  border-radius: 2px;
+  text-decoration-thickness: 2px;
+  text-decoration-skip-ink: none;
+}
+.compare-words.compare-added { background: var(--insert); text-decoration-line: underline; text-decoration-color: var(--green); text-underline-offset: 0.2em; }
+.compare-words.compare-removed { background: var(--remove); text-decoration-line: line-through; text-decoration-color: var(--danger); text-decoration-thickness: 1.5px; }
+
+/* The bar in the margin: one line for a changed paragraph, thicker for one that is on this side only. */
+.manuscript .compare-block { position: relative; }
+.manuscript .compare-block::after {
+  content: "";
+  position: absolute;
+  inset-block: 0.15em;
+  inset-inline-start: -0.8rem;
+  inline-size: 0;
+  border-inline-start: 2px solid var(--line-strong);
+}
+.manuscript .compare-block.compare-added::after { border-inline-start: 4px solid var(--green); }
+.manuscript .compare-block.compare-removed::after { border-inline-start: 4px dashed var(--danger); }
+.manuscript .compare-current { outline: 2px solid var(--line-strong); outline-offset: 0.35rem; border-radius: 2px; }
+
+/* A scene break has no words to underline, and a picture has no room for a bar. */
+.manuscript .scene-break.compare-added::before { text-decoration: underline; }
+.manuscript .scene-break.compare-removed::before { text-decoration: line-through; }
+.manuscript img.compare-added { outline: 4px solid var(--green); outline-offset: 3px; }
+.manuscript img.compare-removed { outline: 4px dashed var(--danger); outline-offset: 3px; }
+
+/* Two drafts beside each other leave less room for margins than one. */
+.compare-pane { container-type: inline-size; }
+.compare-pane .manuscript-page { --page-margin: clamp(1.5rem, 7cqi, 3.25rem); }
+.compare-pane .manuscript { padding-block-start: 1.5rem; }
+
+@media print {
+  .manuscript .compare-words { background: none; text-decoration: none; }
+  .manuscript .compare-block::after { display: none; }
+  .manuscript .compare-current { outline: 0; }
+}

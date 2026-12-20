@@ -15,6 +15,8 @@ export interface PreferenceQueue<T> {
   preview(patch: Partial<T>): void;
   /** Shows values at once and sends them. Resolves true when they are saved, false when they were undone. */
   save(patch: Partial<T>): Promise<boolean>;
+  /** Sends again what the last failure undid. */
+  retry(): void;
 }
 
 export function createPreferenceQueue<T extends object>(
@@ -28,6 +30,8 @@ export function createPreferenceQueue<T extends object>(
   let counter = 0;
   const versions = new Map<keyof T, number>();
   const pending = new Map<keyof T, { value: T[keyof T]; version: number }>();
+  // Changes undone since the queue last came to rest, so a later save that works cannot hide them.
+  const undone = new Map<keyof T, T[keyof T]>();
   const waiters: { key: keyof T; version: number; resolve: (saved: boolean) => void }[] = [];
   let inFlight = false;
 
@@ -67,13 +71,14 @@ export function createPreferenceQueue<T extends object>(
           committed[key] = body[key] as T[keyof T];
         } else if (versions.get(key) === version) {
           values = { ...values, [key]: committed[key] };
+          undone.set(key, body[key] as T[keyof T]);
         }
         settle(key, version, saved);
       }
       inFlight = false;
       options.onValues({ ...values });
       pump();
-      if (!inFlight && pending.size === 0) options.onStatus(saved ? "saved" : "error");
+      if (!inFlight && pending.size === 0) options.onStatus(saved && undone.size === 0 ? "saved" : "error");
     };
     options.send(body).then(
       () => finish(true),
@@ -81,22 +86,30 @@ export function createPreferenceQueue<T extends object>(
     );
   }
 
+  function save(patch: Partial<T>) {
+    // A change made after the failure was shown is a fresh start. One made before only replaces its own key.
+    if (!inFlight) undone.clear();
+    for (const key of Object.keys(patch) as (keyof T)[]) undone.delete(key);
+    const version = apply(patch);
+    const results = (Object.keys(patch) as (keyof T)[]).map(
+      (key) =>
+        new Promise<boolean>((resolve) => {
+          waiters.push({ key, version, resolve });
+          pending.set(key, { value: patch[key] as T[keyof T], version });
+        }),
+    );
+    options.onStatus("saving");
+    pump();
+    return Promise.all(results).then((all) => all.every(Boolean));
+  }
+
   return {
     preview(patch) {
       apply(patch);
     },
-    save(patch) {
-      const version = apply(patch);
-      const results = (Object.keys(patch) as (keyof T)[]).map(
-        (key) =>
-          new Promise<boolean>((resolve) => {
-            waiters.push({ key, version, resolve });
-            pending.set(key, { value: patch[key] as T[keyof T], version });
-          }),
-      );
-      options.onStatus("saving");
-      pump();
-      return Promise.all(results).then((all) => all.every(Boolean));
+    save,
+    retry() {
+      if (undone.size > 0) void save(Object.fromEntries(undone) as Partial<T>);
     },
   };
 }

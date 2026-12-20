@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { inArray } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { and, eq, inArray } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
-import { documents, user } from "@/server/db/schema";
-import { getProject, createProject, updateProject } from "@/server/services/projects";
+import { documents, goals, user } from "@/server/db/schema";
+import { getProject, createProject, listProjects, updateProject } from "@/server/services/projects";
 import { createNode, duplicateNode, getTree, listDeletedNodes, moveNode, updateNode } from "@/server/services/nodes";
 
 // Runs only against a disposable database. Set TEST_DATABASE_URL to opt in.
@@ -95,7 +95,10 @@ describe.skipIf(!url)("books, chapters and scenes", () => {
     const book = await createProject(owner, { title: "Copy" });
     const chapter = await createNode(owner, { projectId: book.id, parentId: null, section: "body", kind: "chapter", title: "Dup" });
     await createNode(owner, { projectId: book.id, parentId: chapter.id, section: "body", kind: "scene", title: "Beat" });
-    await db().insert(documents).values({ nodeId: chapter.id, state: new Uint8Array([1, 2, 3]), plainText: "Hello there", revision: 5 });
+    await db()
+      .update(documents)
+      .set({ state: new Uint8Array([1, 2, 3]), plainText: "Hello there", revision: 5 })
+      .where(eq(documents.id, chapter.id));
 
     await duplicateNode(owner, chapter.id);
     const tree = await getTree(owner, book.id);
@@ -129,6 +132,80 @@ describe.skipIf(!url)("books, chapters and scenes", () => {
     // An empty string is a cleared field, not a missing one.
     await updateProject(owner, book.id, { frontMatter: { author: "" } });
     expect((await getProject(owner, book.id)).frontMatter).toEqual({ author: "", copyright: "2026" });
+  });
+
+  it("gives the save that lands last the latest time, also when it was asked for first", async () => {
+    const book = await createProject(owner, { title: "Two saves" });
+    const second = await updateProject(owner, book.id, { genre: "Gothic" });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(second.updatedAt) - 5_000 });
+    const first = await updateProject(owner, book.id, { status: "editing" }).finally(() => vi.useRealTimers());
+    expect(first).toMatchObject({ genre: "Gothic", status: "editing" });
+    expect(first.updatedAt > second.updatedAt).toBe(true);
+  });
+
+  it("refuses to replace a long text the writer has not seen, and saves nothing else then", async () => {
+    const { id } = await createProject(owner, { title: "Seen" });
+    await updateProject(owner, id, { synopsis: "Rain", was: { synopsis: "" } });
+    await expect(updateProject(owner, id, { synopsis: "Sun", title: "Other", was: { synopsis: "" } })).rejects.toMatchObject({ code: "conflict" });
+    expect(await getProject(owner, id)).toMatchObject({ synopsis: "Rain", title: "Seen" });
+    // The same text again, after an answer that got lost.
+    await updateProject(owner, id, { synopsis: "Rain", was: { synopsis: "" } });
+    expect(await updateProject(owner, id, { synopsis: "Sun", was: { synopsis: "Rain" } })).toMatchObject({ synopsis: "Sun" });
+
+    // A front matter text that was never filled in counts as empty.
+    await updateProject(owner, id, { frontMatter: { dedication: "To Ann" }, was: { frontMatter: { dedication: "" } } });
+    await expect(updateProject(owner, id, { frontMatter: { dedication: "To Bo" }, was: { frontMatter: { dedication: "" } } }))
+      .rejects.toMatchObject({ code: "conflict" });
+    await expect(updateProject(stranger, id, { synopsis: "x", was: { synopsis: "Sun" } })).rejects.toMatchObject({ code: "not_found" });
+
+    // Of two windows that started from the same text, one is told.
+    const both = await Promise.allSettled(["One", "Two"].map((synopsis) => updateProject(owner, id, { synopsis, was: { synopsis: "Sun" } })));
+    expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+  });
+
+  it("creates the first chapter with its primary draft, and a goal only with a target", async () => {
+    const plain = await createProject(owner, { title: "Plain" });
+    const [chapter] = await getTree(owner, plain.id);
+    expect(await db().select().from(documents).where(eq(documents.nodeId, chapter.id))).toMatchObject([
+      { id: chapter.id, isPrimary: true, wordCount: 0 },
+    ]);
+    const bookGoals = (id: string) => db().select().from(goals).where(and(eq(goals.projectId, id), eq(goals.kind, "book")));
+    expect(await bookGoals(plain.id)).toHaveLength(0);
+    await updateProject(owner, plain.id, { targetWords: 50_000 });
+    await updateProject(owner, plain.id, { targetWords: 60_000 });
+    expect(await bookGoals(plain.id)).toHaveLength(1);
+    expect(await bookGoals((await createProject(owner, { title: "Aimed", targetWords: 1_000 })).id)).toHaveLength(1);
+  });
+
+  it("counts live chapters only, in every place a book is returned", async () => {
+    const book = await createProject(owner, { title: "Counted" });
+    expect(book.chapterCount).toBe(1);
+    const place = { projectId: book.id, parentId: null, section: "body" as const };
+    const part = await createNode(owner, { ...place, kind: "part", title: "P" });
+    const inside = await createNode(owner, { ...place, parentId: part.id, kind: "chapter", title: "In" });
+    await createNode(owner, { ...place, parentId: inside.id, kind: "scene", title: "S" });
+    const cut = await createNode(owner, { ...place, kind: "chapter", title: "Cut" });
+    await updateNode(owner, cut.id, { deleted: true });
+    expect((await getProject(owner, book.id)).chapterCount).toBe(2);
+    expect((await updateProject(owner, book.id, { genre: "Sea" })).chapterCount).toBe(2);
+    expect((await listProjects(owner, { view: "active" })).find((p) => p.id === book.id)?.chapterCount).toBe(2);
+    expect(book).not.toHaveProperty("sourceId");
+  });
+
+  it("lists every state with all, and only the writer's own books", async () => {
+    const archived = await createProject(owner, { title: "Put away" });
+    const deleted = await createProject(owner, { title: "Thrown out" });
+    const foreign = await createProject(stranger, { title: "Not yours" });
+    const moved = await updateProject(owner, archived.id, { archived: true });
+    await updateProject(owner, deleted.id, { deleted: true });
+    // Putting a book away is not an edit.
+    expect(moved.updatedAt).toBe(archived.updatedAt);
+    const all = (await listProjects(owner, { view: "all" })).map((p) => p.id);
+    expect(all).toEqual(expect.arrayContaining([archived.id, deleted.id]));
+    expect(all).not.toContain(foreign.id);
+    const active = (await listProjects(owner, { view: "active" })).map((p) => p.id);
+    expect(active).not.toContain(archived.id);
+    expect(active).not.toContain(deleted.id);
   });
 
   it("hides a deleted book until it is restored", async () => {

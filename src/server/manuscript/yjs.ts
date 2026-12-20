@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
+import { leafBlocks, plainText } from "@/lib/manuscript/plain-text";
 import { YJS_FIELD } from "@/lib/types";
 import { AppError } from "@/server/errors";
 
@@ -158,34 +159,11 @@ export function appendText(state: Uint8Array, paragraphs: string[]): Uint8Array 
   });
 }
 
-/** The innermost elements in reading order: those holding text, and childless ones such as a scene break. */
-function leafBlocks(parent: Parent): Parent[] {
-  const children = parent.toArray();
-  if (children.length === 0 || children.some((child) => child instanceof Y.XmlText)) return [parent];
-  return children.flatMap((child) => (child instanceof Y.XmlElement ? leafBlocks(child) : []));
-}
-
-const nameOf = (node: unknown) => (node instanceof Y.XmlElement ? node.nodeName : null);
-
 const runText = (text: Y.XmlText): string =>
   text.toDelta().map((op: { insert: unknown }) => (typeof op.insert === "string" ? op.insert : OBJECT)).join("");
 
-export function toPlainText(state: Uint8Array): string {
-  return withDoc(state, (doc) =>
-    leafBlocks(content(doc))
-      .map((block) => {
-        if (nameOf(block) === "sceneBreak") return "* * *";
-        return block
-          .toArray()
-          .map((child) => (child instanceof Y.XmlText ? runText(child) : nameOf(child) === "hardBreak" ? "\n" : ""))
-          .join("");
-      })
-      .filter((text) => text !== "")
-      .join("\n\n")
-      // Postgres text cannot hold a null character: one pasted in would stop the chapter from ever saving again.
-      .replaceAll("\0", ""),
-  );
-}
+/** Shared with the browser, so that the same text has the same number of words everywhere. */
+export const toPlainText = (state: Uint8Array): string => withDoc(state, plainText);
 
 const json = (doc: Y.Doc) => yXmlFragmentToProsemirrorJSON(content(doc)) as JSONContent;
 

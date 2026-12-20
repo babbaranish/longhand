@@ -1,23 +1,22 @@
 "use client";
 
-import {
-  closestCenter, DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors,
-  type DragEndEvent, type DragMoveEvent, type DragOverEvent, type KeyboardCoordinateGetter,
-} from "@dnd-kit/core";
+import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
-import { Ellipsis, Plus } from "lucide-react";
+import { ListTree, Plus } from "lucide-react";
 import {
-  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type KeyboardEvent, type MouseEvent, type PointerEvent,
+  useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  type KeyboardEvent, type MouseEvent,
 } from "react";
-import { createPortal } from "react-dom";
-import { Menu } from "@/components/ui";
+import { Button, Menu, type MenuItem } from "@/components/ui";
 import {
-  blockOf, hasLeft, INDENT, leafScale, outline, placeOf, project, REFUSAL, samePlace, sectionId, spokenName, spokenPlace, steadyScale, step,
-  type Landing, type OutlineRow, type Place,
+  blockOf, leafScale, outline, placeOf, project, samePlace, sectionId, spokenName, spokenPlace, steadyScale, step,
+  type OutlineRow, type Place,
 } from "@/lib/outline";
+import { holdsChapters } from "@/lib/tree";
 import type { NodeKind, Section, TreeNode } from "@/lib/types";
-import { OutlineItem } from "./OutlineItem";
+import { DragLabel } from "./DragLabel";
+import { counted, OutlineItem } from "./OutlineItem";
+import { useRowDrag } from "./useRowDrag";
 
 interface ChapterEdgeProps {
   tree: TreeNode[];
@@ -29,6 +28,10 @@ interface ChapterEdgeProps {
   onMove(id: string, place: Place): void;
   onDuplicate(id: string): void;
   onDelete(id: string): void;
+  /** Adds a link to the outline at the top. */
+  onOpenOutline?(): void;
+  /** The same rows with the words they have right now, also those not saved yet. */
+  live?: TreeNode[];
 }
 
 /** A row asked for but not in the tree yet. */
@@ -43,24 +46,29 @@ const noStrategy = () => null;
 const rowElement = (list: Element | null, id: string) =>
   list?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
 
-export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove, onDuplicate, onDelete }: ChapterEdgeProps) {
+export function ChapterEdge({
+  tree: saved, activeId, onOpen, onCreate, onRename, onMove, onDuplicate, onDelete, onOpenOutline, live,
+}: ChapterEdgeProps) {
+  // Deferred, so counting in the list never holds up a key press. The counts replace the saved ones: a late
+  // difference would be added to a tree that holds those words already.
+  const counts = useDeferredValue(live);
+  const tree = useMemo(() => {
+    if (!counts || counts === saved) return saved;
+    const words = new Map(counts.map((node) => [node.id, node.wordCount]));
+    return saved.map((node) => ({ ...node, wordCount: words.get(node.id) ?? node.wordCount }));
+  }, [saved, counts]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [focusId, setFocusId] = useState(activeId);
-  const [hoverId, setHoverId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [drag, setDrag] = useState<{ id: string; landing: Landing | null; home: Element } | null>(null);
   const [status, setStatus] = useState("");
   const list = useRef<HTMLDivElement>(null);
   const expected = useRef<Expected | null>(null);
-  const landing = useRef<Landing | null>(null);
-  const left = useRef(false);
   const typed = useRef({ text: "", at: 0 });
   const latest = useRef<{
     toggle(id: string): void;
     renamed(id: string, title: string | null, byKey: boolean): void;
-    nextStop: KeyboardCoordinateGetter;
+    menuFor(id: string): MenuItem[];
   } | null>(null);
-  const dndId = useId();
   const helpId = useId();
 
   const all = useMemo(() => outline(tree), [tree]);
@@ -71,6 +79,8 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
   // Same ids, same array: otherwise every word count would re-render every sortable row.
   const idKey = rows.map((row) => row.id).join("\n");
   const ids = useMemo(() => idKey.split("\n"), [idKey]);
+  const statuses = useMemo(() => new Map(saved.map((node) => [node.id, node.status])), [saved]);
+  const bookWords = tree.reduce((sum, node) => sum + node.wordCount, 0);
 
   const ancestors = (id: string | null) => {
     const found: string[] = [];
@@ -94,7 +104,11 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
     expand(ancestors(activeId));
   }
   useEffect(() => {
-    if (activeId) rowElement(list.current, activeId)?.scrollIntoView({ block: "nearest" });
+    // A drawer is only shown after this, and nothing scrolls before that.
+    const frame = requestAnimationFrame(() => {
+      if (activeId) rowElement(list.current, activeId)?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [activeId]);
 
   function focusRow(id: string) {
@@ -126,9 +140,9 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
   const active = all.find((row) => row.id === activeId);
   const currentChapter = active?.kind === "scene" ? active.parentId : active?.kind === "chapter" ? active.id : null;
   function addChapter() {
-    const part = [activeId, ...ancestors(activeId)].find((id) => all.find((row) => row.id === id)?.kind === "part");
+    const part = [activeId, ...ancestors(activeId)].find((id) => holdsChapters(all.find((row) => row.id === id)?.kind));
     const last = all.filter((row) => row.depth === 0 && row.section === "body").at(-1);
-    add("chapter", "body", part ?? (last?.kind === "part" ? last.id : null));
+    add("chapter", "body", part ?? (last && holdsChapters(last.kind) ? last.id : null));
   }
 
   // ---- Moving ----
@@ -144,95 +158,26 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
     setStatus(moved(id, place));
     focusRow(id);
   }
-  const named = (id: string) => {
-    const row = all.find((r) => r.id === id);
-    return row ? spokenName(row) : "";
-  };
-  /** "Chapter 4, The Lighthouse, is now before The Storm." or "Chapter 4 is now before The Storm." */
-  const say = (id: string, what: string) => `${named(id)}${named(id).includes(", ") ? "," : ""} ${what}.`;
-  const moved = (id: string, place: Place) => say(id, `is now ${spokenPlace(all, id, place)}`);
-
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 8 } }),
-    useSensor(KeyboardSensor, {
-      keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] },
-      coordinateGetter: useCallback<KeyboardCoordinateGetter>((event, args) => latest.current?.nextStop(event, args), []),
-    }),
-  );
-  /** Each arrow press goes to the next place the row may land, skipping rows that would change nothing. */
-  const nextStop: KeyboardCoordinateGetter = (event, { active: id, currentCoordinates: at, context }) => {
-    const from = context.droppableRects.get(id);
-    const over = context.over?.id ?? id;
-    if (!from) return;
-    const sideways = { ArrowLeft: -INDENT, ArrowRight: INDENT }[event.code];
-    const down = { ArrowUp: -1, ArrowDown: 1 }[event.code];
-    if (!sideways && !down) return;
-    event.preventDefault();
-    const offset = at.x - from.left;
-    const now = project(rows, String(id), String(over), offset);
-    if (sideways) {
-      const next = project(rows, String(id), String(over), offset + sideways);
-      return next && !samePlace(next, now) ? { x: at.x + sideways, y: at.y } : undefined;
-    }
-    for (let i = ids.indexOf(String(over)) + down!; ids[i]; i += down!) {
-      const next = project(rows, String(id), ids[i], offset);
-      const rect = context.droppableRects.get(ids[i]);
-      if (next && rect && !samePlace(next, now)) return { x: at.x, y: rect.top + (rect.height - from.height) / 2 };
-    }
-  };
-
-  const landingFor = (id: string, over: string | undefined, offset: number) => {
-    const start = all.find((r) => r.id === id);
-    const next = over ? project(rows, id, over, offset) : undefined;
-    if (start) left.current = hasLeft(left.current, placeOf(start), next);
-    return (landing.current = next ?? null);
-  };
-  // The drag begins here and not in onDragStart: a release right after the start reports no end, which would leave it stuck.
-  function dragOver({ active: { id }, over, delta }: DragOverEvent) {
-    const next = landingFor(String(id), over?.id.toString(), delta.x);
-    // A drawer is a modal dialog: anything outside it would be hidden behind it.
-    setDrag({ id: String(id), landing: next, home: list.current?.closest("dialog") ?? document.body });
-  }
-  function dragMove({ active: { id }, over, delta }: DragMoveEvent) {
-    const next = landingFor(String(id), over?.id.toString(), delta.x);
-    setDrag((was) => was && (samePlace(was.landing, next) && was.landing?.line.id === next?.line.id ? was : { ...was, landing: next }));
-  }
-  function drop({ active: { id }, collisions, over, delta }: DragEndEvent) {
-    setDrag(null);
-    // `over` is one render behind the pointer; the collisions are not, which matters for a quick flick.
-    move(String(id), landingFor(String(id), (collisions?.[0]?.id ?? over?.id)?.toString(), delta.x));
-  }
-  const unmoved = (id: string) => {
-    const row = all.find((r) => r.id === id);
-    return !!row && samePlace(landing.current, placeOf(row));
-  };
-  const refusal = (id: string) => {
-    const kind = all.find((r) => r.id === id)?.kind;
-    return kind && kind !== "section" ? REFUSAL[kind] : "";
-  };
-  const sayLanding = (id: string) => {
-    if (!left.current) return undefined;
-    if (!landing.current) return refusal(id);
-    return say(id, unmoved(id) ? "is where it started" : `will go ${spokenPlace(all, id, landing.current)}`);
-  };
-
-  const lifted = drag ? blockOf(rows, drag.id).map((row) => row.id) : [];
-  const dragged = drag && rows.find((row) => row.id === drag.id);
-  const line = drag?.landing && dragged && !samePlace(drag.landing, placeOf(dragged)) ? drag.landing : null;
+  const { context, dragged, lifted, landing: line, moved } = useRowDrag({
+    rows, all, list, where: (id, place) => spokenPlace(all, id, place), onStart: () => setRenamingId(null), onDrop: move,
+    land: (id, over, offset) => project(rows, id, over, offset),
+  });
 
   // ---- Rows ----
-  function menuFor(row: OutlineRow) {
-    const { id, kind, section } = row;
+  function menuFor(id: string): MenuItem[] {
+    const row = all.find((r) => r.id === id);
+    if (!row) return [];
+    const { kind, section } = row;
     const parentId = placeOf(row).parentId;
-    const parts = kind === "chapter" ? all.filter((r) => r.kind === "part" && r.id !== parentId) : [];
+    const parent = all.find((r) => r.id === parentId);
+    const parts = kind === "chapter" ? all.filter((r) => holdsChapters(r.kind) && r.id !== parentId) : [];
     const below = row.index + 1;
     const up = step(all, id, -1);
     const down = step(all, id, 1);
     const otherSection = section === "front" ? "back" : "front";
-    const items = [
+    return [
       { label: "Rename", onSelect: () => setRenamingId(id) },
-      ...(kind === "part" ? [{ label: "Add chapter", onSelect: () => add("chapter", "body", id) }] : []),
+      ...(holdsChapters(kind) ? [{ label: "Add chapter", onSelect: () => add("chapter", "body", id) }] : []),
       ...(kind === "chapter" ? [
         { label: "Add scene", onSelect: () => add("scene", "body", id) },
         { label: "Add chapter below", onSelect: () => add("chapter", "body", parentId, below) },
@@ -246,9 +191,9 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
         label: `Move into ${shorten(spokenName(part))}`,
         onSelect: () => moveFromMenu(id, { parentId: part.id, section: "body", index: part.childCount }),
       })),
-      ...(kind === "chapter" && parentId ? [{
-        label: "Move out of part",
-        onSelect: () => moveFromMenu(id, { parentId: null, section: "body", index: all.find((r) => r.id === parentId)!.index + 1 }),
+      ...(kind === "chapter" && parent ? [{
+        label: `Move out of ${parent.kind}`,
+        onSelect: () => moveFromMenu(id, { parentId: null, section: "body", index: parent.index + 1 }),
       }] : []),
       ...(kind === "page" ? [{
         label: `Move to ${otherSection} matter`,
@@ -258,13 +203,6 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
       }] : []),
       { label: "Delete", danger: true, onSelect: () => remove(id) },
     ];
-    return (
-      <Menu
-        label={`Actions for ${spokenName(row)}`}
-        trigger={<span className="flex size-7 items-center justify-center max-md:size-11"><Ellipsis aria-hidden="true" size={18} strokeWidth={1.75} /></span>}
-        items={items}
-      />
-    );
   }
   function remove(id: string) {
     const block = blockOf(rows, id);
@@ -291,8 +229,9 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
   };
 
   // Rows and sensors hold on to one function each, so a parent passing new callbacks does not re-render them.
-  useLayoutEffect(() => { latest.current = { toggle, renamed, nextStop }; });
+  useLayoutEffect(() => { latest.current = { toggle, renamed, menuFor }; });
   const onToggle = useCallback((id: string) => latest.current?.toggle(id), []);
+  const menuItems = useCallback((id: string) => latest.current?.menuFor(id) ?? [], []);
   const onRenamed = useCallback((id: string, title: string | null, byKey: boolean) => latest.current?.renamed(id, title, byKey), []);
 
   /** The row an event belongs to, or undefined when a button, menu or title field inside the row handles it. */
@@ -312,13 +251,9 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
     const row = rowFrom(event);
     if (row && row.kind !== "section") setRenamingId(row.id);
   }
-  function onPointerOver(event: PointerEvent) {
-    if (event.pointerType === "mouse") setHoverId((event.target as Element).closest("[data-row]")?.getAttribute("data-row") ?? null);
-  }
-
   function onKeyDown(event: KeyboardEvent) {
     const row = rowFrom(event);
-    if (!row || drag || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!row || dragged || event.metaKey || event.ctrlKey || event.altKey) return;
     const at = rows.indexOf(row);
     const go = (to: OutlineRow | undefined) => to && focusRow(to.id);
     switch (event.key) {
@@ -353,8 +288,16 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
 
   return (
     <section aria-label="Chapters" className="flex h-full min-h-0 flex-col text-ink">
-      <div className="flex shrink-0 items-center justify-between py-2 pr-2 pl-4">
-        <h2 className="text-sm font-semibold">Chapters</h2>
+      <div className="flex shrink-0 items-center justify-between py-2 pr-2 pl-4 max-lg:sticky max-lg:top-0 max-lg:z-20 max-lg:bg-raised">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">Chapters</h2>
+          <p className="truncate text-xs text-ink-soft tabular-nums">{counted(bookWords, "word")}</p>
+        </div>
+        {onOpenOutline && (
+          <Button variant="quiet" size="sm" className="ml-auto h-8! px-2! text-sm! touch:h-11!" onClick={onOpenOutline}>
+            <ListTree aria-hidden="true" size={18} strokeWidth={1.75} />Outline
+          </Button>
+        )}
         <Menu
           label="Add"
           trigger={<span className="flex h-8 items-center gap-1.5 px-2 text-sm font-medium"><Plus aria-hidden="true" size={18} strokeWidth={1.75} />Add</span>}
@@ -362,6 +305,7 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
             { label: "Chapter", onSelect: addChapter },
             { label: "Scene", disabled: !currentChapter, onSelect: () => add("scene", "body", currentChapter) },
             { label: "Part", onSelect: () => add("part", "body", null) },
+            { label: "Act", onSelect: () => add("act", "body", null) },
             { label: "Front page", onSelect: () => add("page", "front", null) },
             { label: "Back page", onSelect: () => add("page", "back", null) },
           ]}
@@ -371,31 +315,7 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
         Enter opens a row, Left and Right fold and unfold it, and F2 renames it. To move a row, press Space, use the arrow keys, then press Space again. Escape cancels.
       </p>
       <p role="status" className="sr-only">{status}</p>
-      <DndContext
-        id={dndId}
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        autoScroll={{ threshold: { x: 0, y: 0.15 } }}
-        accessibility={{
-          announcements: {
-            onDragStart: ({ active: { id } }) => `Picked up ${named(String(id))}.`,
-            onDragMove: ({ active: { id } }) => sayLanding(String(id)),
-            onDragOver: ({ active: { id } }) => sayLanding(String(id)),
-            onDragEnd: ({ active: { id } }) =>
-              landing.current && !unmoved(String(id)) ? moved(String(id), landing.current) : say(String(id), "stayed where it was"),
-            onDragCancel: ({ active: { id } }) => say(String(id), "stayed where it was"),
-          },
-        }}
-        onDragStart={() => {
-          landing.current = null;
-          left.current = false;
-          setRenamingId(null);
-        }}
-        onDragMove={dragMove}
-        onDragOver={dragOver}
-        onDragEnd={drop}
-        onDragCancel={() => setDrag(null)}
-      >
+      <DndContext {...context}>
         {/* Right to left puts the scrollbar on the far side, so the bars can touch the page. */}
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [direction:rtl]">
           <div
@@ -407,13 +327,6 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
             onClick={onClick}
             onDoubleClick={onDoubleClick}
             onKeyDown={onKeyDown}
-            onPointerDown={(event) => {
-              // Safari does not focus a clicked button, and the menu stays mounted only on the focused or hovered row.
-              const id = (event.target as Element).closest("[data-row]")?.getAttribute("data-row");
-              if (id) setFocusId(id);
-            }}
-            onPointerOver={onPointerOver}
-            onPointerLeave={() => setHoverId(null)}
             onFocus={(event) => {
               const id = event.target.closest("[data-row]")?.getAttribute("data-row");
               if (id) setFocusId(id);
@@ -424,16 +337,14 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
                 <OutlineItem
                   key={row.id}
                   row={row}
+                  status={statuses.get(row.id) ?? null}
                   open={row.id === openId}
                   tabStop={row.id === tabStop}
                   renaming={row.id === renamingId}
                   lifted={lifted.includes(row.id)}
                   line={line?.line.id === row.id ? line.line.edge : null}
                   lineDepth={line?.line.id === row.id ? line.depth : 0}
-                  menu={
-                    row.kind !== "section" && row.id !== renamingId && (row.id === hoverId || row.id === openId || row.id === focusId)
-                      ? menuFor(row) : null
-                  }
+                  menuItems={menuItems}
                   onToggle={onToggle}
                   onRenamed={onRenamed}
                 />
@@ -441,19 +352,7 @@ export function ChapterEdge({ tree, activeId, onOpen, onCreate, onRename, onMove
             </SortableContext>
           </div>
         </div>
-        {drag && dragged && createPortal(
-          <DragOverlay dropAnimation={null}>
-            <div className="relative mr-11 flex h-full items-center rounded-sm bg-raised px-3 font-serif text-[0.9375rem] text-ink shadow-float">
-              <span className="truncate">{dragged.label}</span>
-              {!drag.landing && (
-                <span className="absolute top-full left-0 mt-1 rounded-sm bg-raised px-3 py-1.5 font-sans text-xs text-danger shadow-float">
-                  {refusal(drag.id)}
-                </span>
-              )}
-            </div>
-          </DragOverlay>,
-          drag.home,
-        )}
+        {dragged && <DragLabel {...dragged} />}
       </DndContext>
     </section>
   );

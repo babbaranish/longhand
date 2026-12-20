@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
-import { Button, Field, Input } from "@/components/ui";
-import { regenerateRecoveryCodes, setUp } from "@/lib/auth-client";
+import { useState } from "react";
+import { Button, Field, Input, useFieldErrors } from "@/components/ui";
+import { CodeError, regenerateRecoveryCodes, setUp } from "@/lib/auth-client";
 import { RecoveryCodes } from "./RecoveryCodes";
+import { setupForm } from "./schemas";
 import { setupCodeFrom } from "./setup-code";
 
 export function SetupForm() {
@@ -16,8 +17,10 @@ export function SetupForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  const { errors, valid, formProps, refuse } = useFieldErrors(setupForm, { name, code });
+
+  async function submit() {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -28,7 +31,8 @@ export function SetupForm() {
       }
       setCodes(await regenerateRecoveryCodes());
     } catch (e) {
-      setError((e as Error).message);
+      if (e instanceof CodeError) refuse("code", e.message);
+      else setError((e as Error).message);
     }
     setBusy(false);
   }
@@ -56,20 +60,22 @@ export function SetupForm() {
           “Use it on your phone” in docs/RUN-LOCALLY.md first.
         </p>
       )}
-      <form onSubmit={submit} className="mt-8 grid gap-5">
+      <form {...formProps(() => void submit())} className="mt-8 grid gap-5">
         {!created && (
           <>
-            <Field label="Your name">
-              <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} autoComplete="name" />
+            <Field label="Your name" required error={errors.name} valid={valid.name}>
+              <Input name="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" />
             </Field>
             <Field
               label="Setup code"
+              required
+              error={errors.code}
               hint="A long code made when Longhand was installed. The file docs/RUN-LOCALLY.md in the Longhand folder shows how to find it. Paste only the part after SETUP_CODE=."
             >
               <Input
+                name="code"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                required
                 maxLength={220}
                 autoComplete="off"
                 spellCheck={false}

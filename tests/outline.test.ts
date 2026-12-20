@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ChapterEdge } from "@/components/chapters/ChapterEdge";
-import { blockOf, hasLeft, INDENT, leafScale, outline, steadyScale, project, samePlace, placeOf, spokenName, spokenPlace, step } from "@/lib/outline";
+import { blockOf, fullOutline, hasLeft, INDENT, leafScale, outline, steadyScale, project, samePlace, placeOf, plotLabel, shownStatus, spokenName, spokenPlace, step } from "@/lib/outline";
 import { canPlace } from "@/lib/tree";
 import type { NodeKind, Section, TreeNode } from "@/lib/types";
 
@@ -10,7 +10,7 @@ const node = (
   id: string, kind: NodeKind, parentId: string | null, position: number, wordCount = 0,
   section: Section = "body", title = id.toUpperCase(),
 ): TreeNode => ({
-  id, projectId: "p", parentId, section, kind, title, description: "", position, wordCount, updatedAt: "",
+  id, projectId: "p", parentId, section, kind, title, description: "", notes: "", status: null, documentId: id, position, wordCount, updatedAt: "",
 });
 
 // Front: f1 f2 | c0 | Part p1: c1 (s1 s2), c2 | Part p2: c3 | Part p3 (empty) | Back: b1
@@ -164,6 +164,8 @@ describe("project", () => {
     expect(land("s1", "p3")).toBeNull();
     const noPrologue = outline(book.filter((n) => n.id !== "c0"));
     expect(land("s1", "p1", 0, noPrologue)).toBeNull();
+    // Nothing is above the first chapter, so a scene dragged up to it goes into it.
+    expect(land("s2", "c1", 0, noPrologue)).toEqual(["c1", "body", 0]);
   });
 
   it("keeps pages in front and back, and everything else in the body", () => {
@@ -275,5 +277,55 @@ describe("ChapterEdge", () => {
     expect(stops).toHaveLength(1);
     expect(stops[0]).toContain('aria-label="Chapter 3, 3 words"');
     expect(stops[0]).toContain('aria-selected="true"');
+  });
+});
+
+// Act a1: x1 (done), x2 (scene y1) | c0 | Act a2: x3 | Part p1: x4. Plot points: two loose, one in a1, one in x2.
+const acts = [
+  node("a1", "act", null, 0, 0, "body", ""), { ...node("x1", "chapter", "a1", 0, 100), status: "done" as const },
+  node("x2", "chapter", "a1", 1), node("y1", "scene", "x2", 0, 50),
+  node("c0", "chapter", null, 1), node("a2", "act", null, 2, 0, "body", ""), node("x3", "chapter", "a2", 0, 10),
+  node("p1", "part", null, 3, 0, "body", ""), { ...node("x4", "chapter", "p1", 0), status: "done" as const },
+  node("twist", "plot", null, 1), node("hook", "plot", null, 0), node("turn", "plot", "a1", 0), node("clue", "plot", "x2", 0, 0, "body", " "),
+  node("f1", "page", null, 0, 7, "front"),
+];
+
+describe("acts and plot points", () => {
+  const rail = outline(acts);
+
+  it("treats acts like parts, each with their own numbers, and leaves plot points out", () => {
+    expect(rail.filter((r) => r.kind !== "section").map((r) => [r.id, r.number, r.index])).toEqual([
+      ["f1", null, 0], ["a1", 1, 0], ["x1", 1, 0], ["x2", 2, 1], ["y1", 1, 0], ["c0", 3, 1], ["a2", 2, 2], ["x3", 4, 0], ["p1", 1, 3], ["x4", 5, 0],
+    ]);
+    expect(row("a1", rail)).toMatchObject({ label: "Act 1", bar: null, childCount: 2 });
+    expect(row("p1", rail).label).toBe("Part 1");
+    expect(row("x2", rail).childCount).toBe(1);
+  });
+
+  it("lets a chapter step and be dragged through acts and parts", () => {
+    expect(step(rail, "x2", 1)).toEqual({ parentId: null, section: "body", index: 1 });
+    expect(step(rail, "x3", 1)).toEqual({ parentId: "p1", section: "body", index: 0 });
+    expect(step(rail, "x4", -1)).toEqual({ parentId: "a2", section: "body", index: 1 });
+    expect(land("x4", "x3", 0, rail)).toEqual(["a2", "body", 0]);
+    expect(land("a2", "c0", 0, rail)).toEqual([null, "body", 1]);
+    expect(spokenPlace(rail, "x1", { parentId: null, section: "body", index: 0 })).toBe("before Act 1, outside any act or part");
+  });
+
+  it("adds plot points, status and totals in the full outline", () => {
+    const full = fullOutline(acts);
+    const ids = (nodes: { id: string }[]) => nodes.map((n) => n.id);
+    expect([ids(full.body), ids(full.front), ids(full.plots)]).toEqual([["a1", "c0", "a2", "p1"], ["f1"], ["hook", "twist"]]);
+    const [a1] = full.body;
+    expect(a1).toMatchObject({ label: "Act 1", words: 150, chapters: 2, chaptersDone: 1, status: "drafting" });
+    expect([ids(a1.plots), ids(a1.children), ids(a1.children[1].plots)]).toEqual([["turn"], ["x1", "x2"], ["clue"]]);
+    expect(a1.children[1]).toMatchObject({ words: 50, status: "drafting", chapters: 1, chaptersDone: 0 });
+    expect(full.totals).toEqual({ words: 160, chapters: 5, chaptersDone: 2 });
+    expect(plotLabel(a1.children[1].plots[0])).toBe("Untitled plot point");
+  });
+
+  it("shows the status that was set, else one from the words", () => {
+    expect(shownStatus({ status: null, wordCount: 0 })).toBe("planned");
+    expect(shownStatus({ status: null, wordCount: 3 })).toBe("drafting");
+    expect(shownStatus({ status: "revising", wordCount: 0 })).toBe("revising");
   });
 });

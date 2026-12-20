@@ -150,12 +150,12 @@ test("the chapter title and the word counts follow the writing", async ({ page, 
   await expect(manuscript(page)).toBeFocused();
   await expect(row(page, /^Chapter 1, The Storm, /)).toBeVisible();
   await page.keyboard.type("It began with rain");
-  await expect(page.getByText("4 words here, 7 in the book").first()).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^4 words.*, 7 in the book$/)).toBeVisible();
   await expect(row(page, "Chapter 1, The Storm, 4 words")).toBeVisible();
   await expect.poll(async () => (await api.tree(id))[0]).toMatchObject({ title: "The Storm", wordCount: 4 });
   await page.reload();
   await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("The Storm");
-  await expect(page.getByText("4 words here, 7 in the book").first()).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^4 words.*, 7 in the book$/)).toBeVisible();
 });
 
 test("focus mode hides everything but the page, and Escape leaves it", async ({ page, api }) => {

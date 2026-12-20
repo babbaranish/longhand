@@ -19,10 +19,10 @@ export class FakeProfile {
   /** One window. `closing` collects the sends made as the page goes away. */
   window(closing: string[] = []): Browser {
     return {
-      openLocal: (nodeId, doc) => this.openLocal(nodeId, doc),
-      openChannel: (nodeId, receive) => new FakeChannel(this, nodeId, receive),
-      send: (nodeId, request, isClosing) => {
-        if (isClosing) closing.push(nodeId);
+      openLocal: (documentId, doc) => this.openLocal(documentId, doc),
+      openChannel: (documentId, receive) => new FakeChannel(this, documentId, receive),
+      send: (documentId, request, isClosing) => {
+        if (isClosing) closing.push(documentId);
         return this.server.transport(request);
       },
       marks: {
@@ -35,27 +35,27 @@ export class FakeProfile {
           for (const [key, edit] of entries) if (this.marks.get(key) === edit) this.marks.delete(key);
         },
       },
-      localNodeIds: async () => [...this.stores.keys()],
+      localDocumentIds: async () => [...this.stores.keys()],
       isVisible: () => this.visible,
-      deleteLocal: async (nodeId) => void this.stores.delete(nodeId),
+      deleteLocal: async (documentId) => void this.stores.delete(documentId),
     };
   }
 
-  private openLocal(nodeId: string, doc: Y.Doc): LocalCopy {
+  private openLocal(documentId: string, doc: Y.Doc): LocalCopy {
     this.opened++;
     const origin = {};
     let failed = false;
-    const whole = () => this.stores.set(nodeId, [Y.encodeStateAsUpdate(doc)]);
+    const whole = () => this.stores.set(documentId, [Y.encodeStateAsUpdate(doc)]);
     let isOpen = true;
     const store = (update: Uint8Array, from: unknown) => {
       if (from === origin || !isOpen) return;
       if (this.diskFull) failed = true;
-      else this.stores.set(nodeId, [...(this.stores.get(nodeId) ?? []), update]);
+      else this.stores.set(documentId, [...(this.stores.get(documentId) ?? []), update]);
     };
     const load = async () => {
       if (this.storage === "missing") throw new Error("no storage");
       if (this.storage === "hangs") await new Promise(() => {});
-      for (const update of this.stores.get(nodeId) ?? []) Y.applyUpdate(doc, update, origin);
+      for (const update of this.stores.get(documentId) ?? []) Y.applyUpdate(doc, update, origin);
       doc.on("update", store);
     };
     return {
@@ -78,14 +78,14 @@ class FakeChannel implements Channel {
   private lost = 0;
   constructor(
     private profile: FakeProfile,
-    private nodeId: string,
+    private documentId: string,
     private receive: Parameters<Browser["openChannel"]>[1],
   ) {
     profile.channels.add(this);
   }
   post(message: Parameters<Channel["post"]>[0]) {
     for (const other of this.profile.channels) {
-      if (other === this || other.nodeId !== this.nodeId) continue;
+      if (other === this || other.documentId !== this.documentId) continue;
       const sent = other.lost;
       queueMicrotask(() => other.lost === sent && other.receive(message));
     }

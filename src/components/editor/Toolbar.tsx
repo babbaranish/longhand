@@ -45,6 +45,14 @@ const GROUPS: ToolbarItem[][] = [
   ["bulletList", "orderedList", "blockquote"],
 ];
 const groupOf = (item: ToolbarItem) => GROUPS.findIndex((group) => group.includes(item));
+/** The writer's own order, cut where one group ends and the next begins. */
+export const groups = (items: ToolbarItem[]): ToolbarItem[][] =>
+  items.reduce<ToolbarItem[][]>((all, item) => {
+    const last = all.at(-1);
+    if (last && groupOf(last[0]) === groupOf(item)) last.push(item);
+    else all.push([item]);
+    return all;
+  }, []);
 
 const icon = { "aria-hidden": true, size: 18, strokeWidth: 1.75 } as const;
 
@@ -125,7 +133,7 @@ export function Toolbar({ editor, items, projectId }: { editor: TiptapEditor | n
         <Menu
           label={`${name}, text style`}
           trigger={
-            <span className="flex h-9 w-34 items-center justify-between gap-2 px-2.5 text-sm max-md:h-11">
+            <span className="flex h-9 w-34 items-center justify-between gap-2 px-2.5 text-sm touch:h-11">
               {name}
               <ChevronDown {...icon} size={16} className="text-ink-soft" />
             </span>
@@ -149,7 +157,7 @@ export function Toolbar({ editor, items, projectId }: { editor: TiptapEditor | n
         <Menu
           label={`${now.label}, alignment`}
           trigger={
-            <span className="flex h-9 items-center gap-1 px-2 max-md:h-11">
+            <span className="flex h-9 items-center gap-1 px-2 touch:h-11 touch:px-3">
               <now.icon {...icon} />
               <ChevronDown {...icon} size={16} className="text-ink-soft" />
             </span>
@@ -226,11 +234,11 @@ export function Toolbar({ editor, items, projectId }: { editor: TiptapEditor | n
           moveStop();
         }}
       >
-        {items.map((item, i) => (
-          <Fragment key={item}>
-            {i > 0 && groupOf(item) !== groupOf(items[i - 1]) && <span aria-hidden="true" className="w-2 shrink-0" />}
-            {control(item)}
-          </Fragment>
+        {/* Where the row is too long, a whole group goes to the next line, never one button alone. */}
+        {groups(items).map((group) => (
+          <span key={group[0]} className="flex items-center">
+            {group.map((item) => <Fragment key={item}>{control(item)}</Fragment>)}
+          </span>
         ))}
       </div>
       {linking && editor && enabled && <LinkForm editor={editor} onClose={() => setLinking(false)} />}

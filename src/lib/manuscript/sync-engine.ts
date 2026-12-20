@@ -42,6 +42,16 @@ interface Attempt {
 
 const parentOf = (item: Y.Item) => (item.parent as Y.AbstractType<unknown>)._item;
 
+/** What the server said about the day's words, with what is needed to tell which of two answers is newer. */
+export interface DayReport {
+  day: string;
+  project: number;
+  all: number;
+  savedAt: string;
+  askedAt: number;
+  heardAt: number;
+}
+
 /** `closing` asks for delivery even if the page goes away. */
 export type Transport = (request: SyncRequest, closing: boolean) => Promise<SyncResponse>;
 
@@ -49,6 +59,11 @@ export type Transport = (request: SyncRequest, closing: boolean) => Promise<Sync
 export class SyncEngine {
   wordCount: number | null = null;
   projectWordCount: number | null = null;
+  /** ISO time the server last stored this text. */
+  savedAt: string | null = null;
+  report: DayReport | null = null;
+  /** The draft or its chapter was deleted. The server still stores the text. null until it has answered. */
+  deleted: boolean | null = null;
   /** An answer from the server has been taken in, so the document holds its text. */
   answered = false;
   private answers = 0;
@@ -72,6 +87,7 @@ export class SyncEngine {
   private failures = 0;
   private resends = 0;
   private closingEdits = 0;
+  private uploads = 0;
   private listeners = new Set<() => void>();
 
   constructor(
@@ -84,6 +100,20 @@ export class SyncEngine {
   /** Some edit is not confirmed by the server yet. */
   get dirty() {
     return this.edits !== this.confirmedEdits;
+  }
+
+  /** A request that carries text is under way. */
+  get sending() {
+    return this.uploads > 0;
+  }
+
+  /** Trying again by itself won't help: the server does not take this text, or no longer has the chapter. */
+  get refused() {
+    return this.failure?.retryAt === Infinity;
+  }
+
+  get code() {
+    return this.failure?.code ?? null;
   }
 
   get saveState(): "saved" | "saving" | "offline" | "error" {
@@ -140,7 +170,10 @@ export class SyncEngine {
     if (!this.running || !this.dirty || this.refused || this.closingEdits === this.edits) return;
     const attempt = this.attempt(true);
     this.closingEdits = attempt.edits;
-    this.deliver(attempt, true).catch(() => (this.closingEdits = 0));
+    this.deliver(attempt, true).catch(() => {
+      this.closingEdits = 0;
+      this.changed();
+    });
   }
 
   destroy() {
@@ -194,10 +227,6 @@ export class SyncEngine {
 
   private get textRefused() {
     return this.failure !== null && REFUSED_TEXT.has(this.failure.code);
-  }
-
-  private get refused() {
-    return this.failure?.retryAt === Infinity;
   }
 
   private onUpdate = (_update: Uint8Array, origin: unknown) => {
@@ -283,13 +312,20 @@ export class SyncEngine {
   }
 
   private async deliver(attempt: Attempt, closing: boolean) {
+    const askedAt = Date.now();
+    if (attempt.hasEdits) {
+      this.uploads++;
+      this.changed();
+    }
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
       const patience = TIMEOUT + attempt.request.update.length / SLOWEST;
       timeout = setTimeout(() => reject(new ApiError("offline", MESSAGES.offline)), patience);
     });
     try {
-      const response = await Promise.race([this.transport(attempt.request, closing), late]);
+      const response = await Promise.race([this.transport(attempt.request, closing), late]).finally(() => {
+        if (attempt.hasEdits) this.uploads--;
+      });
       if (typeof response?.update !== "string" || typeof response.revision !== "number") {
         throw new ApiError("server", FALLBACK);
       }
@@ -304,15 +340,19 @@ export class SyncEngine {
         this.answered = true;
         this.answers++;
       }
-      this.confirm(attempt, response, overtaken, lacksText);
+      this.confirm(attempt, response, askedAt, overtaken, lacksText);
     } finally {
       clearTimeout(timeout);
     }
   }
 
   /** `overtaken` by a later send when the page was hidden. */
-  private confirm(attempt: Attempt, response: SyncResponse, overtaken: boolean, lacksText: boolean) {
+  private confirm(attempt: Attempt, response: SyncResponse, askedAt: number, overtaken: boolean, lacksText: boolean) {
     if (!overtaken) {
+      const { savedAt, today } = response;
+      this.savedAt = savedAt;
+      this.deleted = response.deleted === true;
+      this.report = { day: attempt.request.day, project: today.project, all: today.all, savedAt, askedAt, heardAt: Date.now() };
       this.wordCount = response.wordCount;
       this.projectWordCount = response.projectWordCount;
       this.revision = response.revision;

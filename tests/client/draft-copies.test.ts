@@ -33,6 +33,22 @@ describe("keeping copies", () => {
     expect(hasCopies(storage)).toBe(true);
   });
 
+  it("keeps text set aside while the same field is typed in and saved, until it is cleared itself", () => {
+    const storage = fakeStorage();
+    const keep = keepCopies(storage, PROJECT, () => "Old");
+    keep.write("synopsis", { synopsis: "Unsent" });
+    const aside = keep.setAside("synopsis");
+    keep.write("synopsis", { synopsis: "Newer" });
+    keep.clear("synopsis");
+    // Also when the field is back at what the text was based on: the writer has been asked and decides.
+    expect(planRestore(readCopies(storage, PROJECT), () => "Old").conflict).toEqual([{ name: aside, value: "Unsent" }]);
+    expect(copiesText(storage)).toBe("Synopsis\nUnsent");
+    keep.write("synopsis", { synopsis: "Second" });
+    expect(keep.setAside("synopsis")).not.toBe(aside);
+    expect(keep.setAside(aside)).toBe(aside);
+    expect(copiesText(storage)).toBe("Synopsis\nUnsent\n\nSynopsis\nSecond");
+  });
+
   it("removes a copy once it is cleared, and removes the key when none are left", () => {
     const storage = fakeStorage();
     const keep = keepCopies(storage, PROJECT, () => "");

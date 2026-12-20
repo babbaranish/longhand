@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { docxSource, docxText, download, pdfText } from "./files";
 import { expect, test, type Api } from "./fixtures";
 import { prose } from "./prose";
-import { expectSaved, manuscript, openBook, openTool, row, toEnd, undoIn, UNREACHABLE } from "./workspace";
+import { expectSaved, manuscript, openBook, openTool, row, savedStatus, toEnd, undoIn, UNREACHABLE } from "./workspace";
 
 const TEXT = "The lamp was lit. She waited by the old harbour wall";
 const highlight = (page: Page) => manuscript(page).locator(".comment");
@@ -48,7 +48,7 @@ test("a comment made beside the selection or from the toolbar is kept, and adds 
   await page.getByLabel("New comment").fill("Who lit it?");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(highlight(page)).toHaveText(["The lamp", "harbour wall"]);
-  await expect(page.getByText("11 words here, 11 in the book").first()).toBeVisible();
+  await expect(page.getByRole("banner").getByText(/^11 words.*, 11 in the book$/)).toBeVisible();
   await expectSaved(page, api, chapter, TEXT);
 
   await page.reload();
@@ -222,7 +222,7 @@ test("a comment written offline reaches the server and a second browser", async 
   await context.setOffline(true);
   await comment(page, 2, "From the train");
   await context.setOffline(false);
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 40_000 });
+  await expect(savedStatus(page)).toBeVisible({ timeout: 40_000 });
   await expect(panel(other).getByText("From the train")).toBeVisible({ timeout: 40_000 });
   await expect(highlight(other)).toHaveText("harbour wall");
 });

@@ -28,7 +28,7 @@ export function IconButton({
         aria-label={label}
         aria-pressed={active}
         className={cx(
-          "peer inline-flex size-9 shrink-0 items-center justify-center rounded-sm border border-transparent text-ink forced-colors:border-[ButtonText] transition-[background-color,color,border-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 disabled:cursor-not-allowed disabled:opacity-50 max-md:size-11",
+          "peer inline-flex size-9 shrink-0 items-center justify-center rounded-sm border border-transparent text-ink forced-colors:border-[ButtonText] transition-[background-color,color,border-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 disabled:cursor-not-allowed disabled:opacity-50 touch:size-11",
           active && "border-green bg-green-wash text-green",
           className,
         )}

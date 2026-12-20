@@ -1,6 +1,8 @@
-import type { Entry, VersionInfo } from "@/lib/types";
-import { expect, SIGNED_OUT, signIn, test } from "./fixtures";
-import { blocks, closeTab, expectSaved, manuscript, openBook, openTool, row, toEnd, UNREACHABLE } from "./workspace";
+import type { Page } from "@playwright/test";
+import type { Draft, Entry, VersionInfo } from "@/lib/types";
+import { expect, SIGNED_OUT, signIn, test, type Api } from "./fixtures";
+import { prose } from "./prose";
+import { blocks, closeTab, expectSaved, manuscript, openBook, openTool, row, savedStatus, toEnd, UNREACHABLE } from "./workspace";
 
 const SENTENCE = "Every word of this must survive, down to the very last letter";
 
@@ -43,6 +45,11 @@ for (const server of ["reachable", "unreachable"] as const) {
   });
 }
 
+/** Said while text waits in this browser. The middle of it is the promise these tests hold the app to. */
+const KEPT = "Longhand can't reach the server. Your words are kept in this browser and will be sent when the connection is back.";
+/** The bar keeps a hidden copy of the reason, for narrower places. */
+const keptNotice = (page: Page) => page.getByText(KEPT, { exact: true }).filter({ visible: true }).and(page.locator("p"));
+
 test("a reload in the middle of typing loses nothing", async ({ page, api }) => {
   const { id } = await api.createBook("Reload");
   const [chapter] = await api.tree(id);
@@ -75,8 +82,9 @@ test("offline writing is kept and sent when the connection is back", async ({ pa
   await expectSaved(page, api, chapter.id, "Online. ");
   await context.setOffline(true);
   await page.keyboard.type("Offline.");
-  await expect(page.getByText("Saved on this device, will sync when you are back online").first()).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "will sync when you are back online" })).toHaveCount(1);
+  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
+  await expect(keptNotice(page)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: KEPT })).toHaveCount(1);
   expect(await api.text(chapter.id)).toBe("Online. ");
   await context.setOffline(false);
   await expectSaved(page, api, chapter.id, "Online. Offline.");
@@ -106,17 +114,17 @@ test("typing goes on through server errors, and everything arrives after", async
 
   await page.route(sync, (route) => route.abort());
   await page.keyboard.type("Aborted. ");
-  await expect(page.getByText("Saved on this device, will sync when you are back online").first()).toBeVisible();
+  await expect(keptNotice(page)).toBeVisible();
   await page.unroute(sync);
 
   await page.route(sync, (route) => route.fulfill({ status: 500, body: "broken" }));
   await page.keyboard.type("Refused. ");
-  await expect(page.getByText("Problem saving").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/^The server could not save your latest changes/).filter({ visible: true })).toBeVisible({ timeout: 20_000 });
   await page.keyboard.type("Still typing.");
   await expect(manuscript(page)).toHaveText("Aborted. Refused. Still typing.");
   await page.unroute(sync);
 
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Retry" }).click();
   await expectSaved(page, api, chapter.id, "Aborted. Refused. Still typing.", 30_000);
 });
 
@@ -251,14 +259,14 @@ test("a version restored while another browser is offline does not swallow what 
   await away.setOffline(true);
   await toEnd(other);
   await other.keyboard.type(" Written on the train.");
-  await expect(other.getByText(/^Saved on this device/).first()).toBeVisible();
+  await expect(keptNotice(other)).toBeVisible();
 
   await openTool(page, "Versions");
   await page.getByRole("button", { name: /^Old/ }).click();
   await page.getByRole("button", { name: "Restore this version" }).click();
   await expect(manuscript(page)).toHaveText("The old line.");
   await away.setOffline(false);
-  await expect(other.getByText("Saved", { exact: true })).toBeVisible({ timeout: 40_000 });
+  await expect(savedStatus(other)).toBeVisible({ timeout: 40_000 });
 
   const versions = await api.call<VersionInfo[]>("GET", `/api/documents/${chapter.id}/versions`);
   const texts = await Promise.all(versions.map(async (version) => (await api.call<{ text: string }>("GET", `/api/versions/${version.id}`)).text));
@@ -274,6 +282,7 @@ test("a note changed in two browsers keeps both texts", async ({ page, openBrows
     await openBook(each, id);
     await openTool(each, "Notes");
     await each.getByRole("button", { name: /Tides/ }).click();
+    await each.getByRole("region", { name: "Note" }).getByRole("button", { name: "Edit" }).click();
     await expect(each.getByLabel("Text", { exact: true })).toHaveValue("Start.");
   }
   await page.getByLabel("Text", { exact: true }).fill("Start. High water at six.");
@@ -340,4 +349,162 @@ test("typing into a paragraph that a restore removes ends in the text or in a ve
     const all = await kept();
     return all.includes("Written in the middle of it all.") ? "all in one place" : all;
   }, { timeout: 40_000 }).toBe("all in one place");
+});
+
+test("a window on the first draft goes on saving there after another draft became the primary one", async ({ page, context, api, allowed }) => {
+  allowed.push(UNREACHABLE);
+  const { id } = await api.createBook("Two drafts");
+  const [chapter] = await api.tree(id);
+  await api.write(chapter.id, ["The first draft."]);
+  await openBook(page, id);
+  const second = await api.call<Draft>("POST", `/api/nodes/${chapter.id}/drafts`, { name: "Second draft", copyOf: chapter.id });
+  expect(second.id).not.toBe(chapter.id);
+  await toEnd(page);
+  await page.keyboard.type(" Before.", { delay: 30 });
+  const before = page.keyboard.type(" While it changes.", { delay: 60 });
+  await api.call("PATCH", `/api/documents/${second.id}`, { isPrimary: true });
+  await before;
+  await expect.poll(() => api.text(chapter.id)).toBe("The first draft. Before. While it changes.");
+
+  await page.keyboard.type(" After.", { delay: 30 });
+  await expect.poll(() => api.text(chapter.id)).toBe("The first draft. Before. While it changes. After.");
+  await context.setOffline(true);
+  await page.keyboard.type(" Offline.", { delay: 30 });
+  await closeTab(page);
+  await context.setOffline(false);
+  // The address without a draft opens the new primary one. What was only here still goes to the draft it was written in.
+  const again = await context.newPage();
+  await openBook(again, id);
+  await expect(manuscript(again)).toHaveText("The first draft.");
+  await expect.poll(() => api.text(chapter.id), { timeout: 40_000 }).toBe("The first draft. Before. While it changes. After. Offline.");
+  expect(await api.text(second.id)).toBe("The first draft.");
+  expect((await api.tree(id))[0]).toMatchObject({ documentId: second.id, wordCount: 3 });
+});
+
+/** Writes down every number on the desk at every frame, when it changes. */
+async function watchNumbers(page: Page) {
+  await page.evaluate(() => {
+    const seen: Record<string, number[]> = {};
+    (window as unknown as { seen: typeof seen }).seen = seen;
+    const note = (name: string, found: string | null | undefined) => {
+      const value = found ? Number(found.replaceAll(",", "")) : NaN;
+      const list = (seen[name] ??= []);
+      if (!Object.is(list.at(-1), value)) list.push(value);
+    };
+    const look = () => {
+      const bar = Array.from(document.querySelectorAll("header p"), (p) => p.textContent ?? "").find((text) => text.includes("in the book"));
+      note("book", bar?.match(/([\d,]+)(?: words?)? in the book/)?.[1]);
+      note("list", document.querySelector("#chapters p.tabular-nums")?.textContent?.match(/[\d,]+/)?.[0]);
+      for (const row of document.querySelectorAll("#chapters [role=treeitem]")) {
+        const label = row.getAttribute("aria-label") ?? "";
+        const chapter = label.match(/^Chapter \d+/)?.[0];
+        if (chapter) note(chapter, label.match(/([\d,]+) words?/)?.[1]);
+      }
+      const today = Array.from(document.querySelectorAll("#tools tr")).find((each) => each.firstElementChild?.textContent === "Today");
+      if (today) note("today", today.children[1]?.textContent);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  return async () => {
+    const seen = await page.evaluate(() => (window as unknown as { seen: Record<string, number[]> }).seen);
+    return {
+      last: Object.fromEntries(Object.entries(seen).map(([name, values]) => [name, values.at(-1)])),
+      drops: Object.entries(seen).flatMap(([name, values]) => values.flatMap((value, i) =>
+        Number.isNaN(value) || (i > 0 && value < values[i - 1]) ? [`${name}: ${values[i - 1]} then ${value}`] : [])),
+    };
+  };
+}
+
+/** Saves take a while in both directions, so that every moment of one is seen. */
+const slowSaves = (page: Page, wait: number) => page.route("**/api/documents/*/sync", async (route) => {
+  await new Promise((resolve) => setTimeout(resolve, wait));
+  const response = await route.fetch();
+  await new Promise((resolve) => setTimeout(resolve, wait));
+  await route.fulfill({ response }).catch(() => {});
+});
+
+async function twoChapters(api: Api) {
+  const { id } = await api.createBook("Steady numbers");
+  const [first] = await api.tree(id);
+  await api.write(first.id, prose(300));
+  const second = await api.addNode(id, { title: "Other" });
+  await api.write(second.id, prose(500, 3));
+  const [one, two] = (await api.tree(id)).map((node) => node.wordCount);
+  return { id, first: first.id, second: second.id, one, two };
+}
+
+for (const { speed, wait, slower } of [{ speed: "an ordinary", wait: 250, slower: 1 }, { speed: "a slow", wait: 1_500, slower: 4 }]) {
+  test(`the numbers never go down while text is typed and saved, on ${speed} connection and computer`, async ({ page, context, api }) => {
+    test.setTimeout(120_000);
+    const { id, first, one, two } = await twoChapters(api);
+    await openBook(page, id, first);
+    await openTool(page, "Goals");
+    await expect(page.getByRole("rowheader", { name: "Today" })).toBeVisible();
+    await toEnd(page);
+    await slowSaves(page, wait);
+    await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: slower });
+    const numbers = await watchNumbers(page);
+    await page.keyboard.type(` ${"rain came in off the water ".repeat(16)}`, { delay: 45 });
+    await expect.poll(async () => (await api.tree(id))[0].wordCount, { timeout: 30_000 }).toBe(one + 96);
+    await page.waitForTimeout(2 * wait + 2_000);
+    const { drops, last } = await numbers();
+    expect(drops).toEqual([]);
+    const all = one + two + 96;
+    // Everything here was written today.
+    expect(last).toEqual({ book: all, list: all, "Chapter 1": one + 96, "Chapter 2": two, today: all });
+  });
+}
+
+test("the numbers never go down while switching quickly between two chapters", async ({ page, context, api }) => {
+  test.setTimeout(120_000);
+  const { id, first, one, two } = await twoChapters(api);
+  await openBook(page, id, first);
+  await slowSaves(page, 250);
+  await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  const numbers = await watchNumbers(page);
+  const go = (chapter: 1 | 2) => row(page, new RegExp(`^Chapter ${chapter}`)).click();
+  for (let i = 0; i < 4; i++) {
+    for (const chapter of [1, 2] as const) {
+      await go(chapter);
+      await expect(page.getByRole("textbox", { name: new RegExp(`^Chapter ${chapter}`) })).toBeVisible();
+      await toEnd(page);
+      await page.keyboard.type(" more words", { delay: 30 });
+    }
+  }
+  for (let i = 0; i < 12; i++) await go(i % 2 ? 1 : 2);
+  await expect.poll(async () => (await api.tree(id)).map((node) => node.wordCount), { timeout: 30_000 }).toEqual([one + 8, two + 8]);
+  await page.waitForTimeout(2_000);
+  const { drops, last } = await numbers();
+  expect(drops).toEqual([]);
+  expect(last).toEqual({ book: one + two + 16, list: one + two + 16, "Chapter 1": one + 8, "Chapter 2": two + 8 });
+});
+
+test("only the primary draft counts while switching quickly between drafts", async ({ page, context, api }) => {
+  test.setTimeout(120_000);
+  const { id, first, one, two } = await twoChapters(api);
+  const second = await api.call<Draft>("POST", `/api/nodes/${first}/drafts`, { name: "Second draft" });
+  await api.write(second.id, prose(60, 9));
+  await openBook(page, id, first);
+  await slowSaves(page, 250);
+  await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  const numbers = await watchNumbers(page);
+  const go = async (draft: "First draft" | "Second draft") => {
+    await page.getByRole("button", { name: /^Draft: / }).click();
+    await page.getByRole("menuitem", { name: new RegExp(`^${draft}`) }).or(page.getByRole("menuitemradio", { name: new RegExp(`^${draft}`) })).first().click();
+    await expect(page.getByRole("button", { name: `Draft: ${draft}. Choose another draft` })).toBeVisible();
+  };
+  for (let i = 0; i < 4; i++) {
+    for (const draft of ["Second draft", "First draft"] as const) {
+      await go(draft);
+      await toEnd(page);
+      await page.keyboard.type(" more words", { delay: 30 });
+    }
+  }
+  await expect.poll(async () => (await api.tree(id)).map((node) => node.wordCount), { timeout: 30_000 }).toEqual([one + 8, two]);
+  expect((await api.text(second.id)).match(/ more words/g)).toHaveLength(4);
+  await page.waitForTimeout(2_000);
+  const { drops, last } = await numbers();
+  expect(drops).toEqual([]);
+  expect(last).toEqual({ book: one + two + 8, list: one + two + 8, "Chapter 1": one + 8, "Chapter 2": two });
 });

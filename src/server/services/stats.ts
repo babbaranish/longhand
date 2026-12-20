@@ -1,7 +1,7 @@
 import "server-only";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/server/db";
-import { lastDays, streak, weekStart } from "@/lib/streak";
+import { lastDays, monthStart, streak, weekStart } from "@/lib/streak";
 import type { WritingStats } from "@/lib/types";
 
 /** How far back the streak can reach. Older days are never read. */
@@ -10,7 +10,7 @@ const HISTORY_DAYS = 800;
 /** Writing stats for one user, or for one book. `today` is the writer's local date, YYYY-MM-DD. */
 export async function getStats(
   userId: string,
-  { projectId, today }: { projectId: string | null; today: string },
+  { projectId, today, days: shown = 14 }: { projectId: string | null; today: string; days?: number },
 ): Promise<WritingStats> {
   const days = schema.writingDays;
   const rows = await db()
@@ -28,14 +28,13 @@ export async function getStats(
 
   // Words are only ever added, so a day never goes negative when text is deleted.
   const words = new Map(rows.map((row) => [row.day, row.words]));
-  const monday = weekStart(today);
-  let week = 0;
-  for (const [day, count] of words) if (day >= monday && day <= today) week += count;
+  const since = (first: string) => rows.reduce((sum, row) => (row.day >= first ? sum + row.words : sum), 0);
 
   return {
     today: words.get(today) ?? 0,
-    week,
+    week: since(weekStart(today)),
+    month: since(monthStart(today)),
     streak: streak(words, today),
-    days: lastDays(today, 14).map((day) => ({ day, words: words.get(day) ?? 0 })),
+    days: lastDays(today, shown).map((day) => ({ day, words: words.get(day) ?? 0 })),
   };
 }

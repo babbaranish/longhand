@@ -1,4 +1,5 @@
-import { Button, Switch } from "@/components/ui";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import { IconButton, Switch } from "@/components/ui";
 import { TOOLBAR_ITEMS, type Preferences, type ToolbarItem } from "@/lib/types";
 import { Section } from "./PageFrame";
 import type { SavePreferences } from "./usePreferences";
@@ -56,26 +57,22 @@ export function ToolbarSection({ prefs, save }: { prefs: Preferences; save: Save
               <Switch checked={on} onChange={(checked) => toggle(item, checked)} label={LABELS[item]} />
               {on && (
                 <div className="flex shrink-0">
-                  <Button
-                    variant="quiet"
-                    size="sm"
+                  <IconButton
                     data-move="up"
                     disabled={index === 0}
-                    aria-label={`Move up, ${LABELS[item]}`}
+                    label={`Move up, ${LABELS[item]}`}
                     onClick={(event) => move(item, -1, event.currentTarget)}
                   >
-                    Move up
-                  </Button>
-                  <Button
-                    variant="quiet"
-                    size="sm"
+                    <ArrowUp aria-hidden="true" size={18} strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
                     data-move="down"
                     disabled={index === shown.length - 1}
-                    aria-label={`Move down, ${LABELS[item]}`}
+                    label={`Move down, ${LABELS[item]}`}
                     onClick={(event) => move(item, 1, event.currentTarget)}
                   >
-                    Move down
-                  </Button>
+                    <ArrowDown aria-hidden="true" size={18} strokeWidth={1.75} />
+                  </IconButton>
                 </div>
               )}
             </li>

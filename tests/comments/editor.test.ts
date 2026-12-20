@@ -1,8 +1,10 @@
-import type { Editor } from "@tiptap/core";
+import { type Editor, Extension } from "@tiptap/core";
 import { Fragment, Slice } from "@tiptap/pm/model";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
+import { checksPlugin, checksState } from "@/lib/checks/extension";
 import { readComments } from "@/lib/comments/comments";
 import {
   cancelDraft, canComment, commentsState, CommentTools, deleteComment, finishDraft, leaveComments, setDraftText,
@@ -295,5 +297,50 @@ describe("asking for the comment at the caret", () => {
     select(editor, 6, 8);
     expect(selectCommentAtCaret(editor)).toBe(false);
     expect(commentsState(editor.state)?.activeId).toBeNull();
+  });
+});
+
+describe("a click on a word with both a comment and a correction", () => {
+  const target = { closest: () => ({}) };
+  const click = async (drawer: boolean, cards = true) => {
+    vi.stubGlobal("Element", Object);
+    vi.stubGlobal("matchMedia", () => ({ matches: drawer }));
+    doc = new Y.Doc();
+    const block = new Y.XmlElement("paragraph");
+    block.insert(0, [new Y.XmlText("I saw teh sea.")]);
+    doc.getXmlFragment(YJS_FIELD).insert(0, [block]);
+    const checks = checksPlugin({ panel: false, writing: true, cards, dictionary: [], ignoredRules: [] });
+    editor = openLive(doc, [CommentTools, Extension.create({ name: "checks", addProseMirrorPlugins: () => [checks] })]);
+    await settle();
+    const id = await comment(1, 14, "Check this");
+    const finding = { id: "teh", kind: "spelling", rule: "Spelling", start: 6, end: 9, excerpt: "teh", message: "", suggestions: ["the"] };
+    const marks = DecorationSet.create(editor.state.doc, [Decoration.inline(7, 10, {}, { finding, edges: "" })]);
+    editor.view.dispatch(editor.state.tr.setMeta(checks.spec.key!, { status: "ready", marks }));
+    const asked: (string | null)[] = [];
+    editor.on("showComments", (event) => asked.push(event.id));
+    const view = { get state() { return editor.state; }, dispatch: (tr: typeof editor.state.tr) => editor.view.dispatch(tr), editable: true };
+    for (const plugin of editor.state.plugins) {
+      if (plugin.props.handleClick && /^(comments|checks)/.test((plugin as unknown as { key: string }).key)) {
+        plugin.props.handleClick.call(plugin, view as never, 8, { target } as never);
+      }
+    }
+    return { asked, id, card: checksState(editor)!.card };
+  };
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("opens the correction alone where the comments would cover it", async () => {
+    const { asked, card } = await click(true);
+    expect(card).toEqual({ id: "teh", focus: false });
+    expect(asked).toEqual([]);
+  });
+  it("opens both where the comments have their own place", async () => {
+    const { asked, id, card } = await click(false);
+    expect(card?.id).toBe("teh");
+    expect(asked).toEqual([id]);
+  });
+  it("opens the comment where no correction would open", async () => {
+    const { asked, id, card } = await click(true, false);
+    expect(card).toBeNull();
+    expect(asked).toEqual([id]);
   });
 });

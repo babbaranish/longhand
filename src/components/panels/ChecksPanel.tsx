@@ -126,7 +126,7 @@ export function ChecksPanel({ editor, preferences, onPreferences }: Props) {
                     type="button"
                     aria-pressed={!hidden.includes(kind)}
                     onClick={() => toggle(kind)}
-                    className={`rounded-sm py-1 text-sm tabular-nums max-md:min-h-11 ${
+                    className={`rounded-sm py-1 text-sm tabular-nums touch:min-h-11 ${
                       hidden.includes(kind) ? "text-ink-soft line-through" : "text-ink"
                     }`}
                   >

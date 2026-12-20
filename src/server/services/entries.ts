@@ -10,6 +10,8 @@ import type { entryCreate, entryUpdate } from "@/lib/validation";
 export type EntryCreate = z.output<typeof entryCreate>;
 export type EntryUpdate = z.output<typeof entryUpdate>;
 
+/** A note of 200,000 characters can take over 600 KB, and each character may be written as an escape in JSON. */
+export const ENTRY_BYTES = 2 * 1024 * 1024;
 const LIST_LIMIT = 2_000;
 const DELETED_LIMIT = 200;
 type Row = typeof schema.entries.$inferSelect;

@@ -133,7 +133,7 @@ test("after signing out, Back shows no book and other tabs leave by themselves",
   const second = await context.newPage();
   await openBook(second, id);
   await page.goto("/");
-  await expect(page.getByRole("button", { name: /^Secret Title/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Secret Title/ })).toBeVisible();
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page).toHaveURL("/sign-in");

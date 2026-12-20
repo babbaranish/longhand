@@ -16,6 +16,20 @@ export function weekStart(today: string): string {
   return shift(today, -sinceMonday);
 }
 
+/** The first day of the month that holds `today`. */
+export const monthStart = (today: string): string => `${today.slice(0, 7)}-01`;
+
+/** Adds days up into weeks or months, named by their first day. `startOf` is weekStart or monthStart. */
+export function totalsBy(days: { day: string; words: number }[], startOf: (day: string) => string) {
+  const totals = new Map<string, number>();
+  for (const { day, words } of days) totals.set(startOf(day), (totals.get(startOf(day)) ?? 0) + words);
+  return Array.from(totals, ([day, words]) => ({ day, words }));
+}
+
+/** Whole days from one day to another. Negative when `to` is earlier. */
+export const daysBetween = (from: string, to: string): number =>
+  (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS;
+
 /** Consecutive days with words, ending today, or yesterday while today is still empty. */
 export function streak(days: Map<string, number>, today: string): number {
   const written = (day: string) => (days.get(day) ?? 0) > 0;

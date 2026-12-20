@@ -24,7 +24,7 @@ export async function searchProject(userId: string, projectId: string, options: 
         .select({ nodeId: documents.nodeId, text: documents.plainText })
         .from(documents)
         .innerJoin(nodes, eq(nodes.id, documents.nodeId))
-        .where(and(eq(nodes.projectId, projectId), isNull(nodes.deletedAt)))
+        .where(and(eq(nodes.projectId, projectId), isNull(nodes.deletedAt), eq(documents.isPrimary, true)))
     ).map((row) => [row.nodeId, row.text]),
   );
 
@@ -47,7 +47,7 @@ export async function searchProject(userId: string, projectId: string, options: 
   return hits;
 }
 
-/** One transaction for the whole book: a "before_replace" version per changed chapter, then the edit. */
+/** One transaction for the whole book: a "before_replace" version per changed chapter, then the edit. Primary drafts only. */
 export async function replaceInProject(
   userId: string,
   projectId: string,
@@ -65,10 +65,17 @@ export async function replaceInProject(
     const ids = [...new Set(input.nodeIds.map((id) => id.toLowerCase()))];
     // Ordered locks: concurrent replaces take the same row order, so they cannot deadlock.
     const rows = await tx
-      .select({ nodeId: documents.nodeId, state: documents.state })
+      .select({ id: documents.id, nodeId: documents.nodeId, state: documents.state })
       .from(documents)
       .innerJoin(nodes, eq(nodes.id, documents.nodeId))
-      .where(and(inArray(documents.nodeId, ids), eq(nodes.projectId, projectId), isNull(nodes.deletedAt)))
+      .where(
+        and(
+          inArray(documents.nodeId, ids),
+          eq(documents.isPrimary, true),
+          eq(nodes.projectId, projectId),
+          isNull(nodes.deletedAt),
+        ),
+      )
       .orderBy(asc(documents.nodeId))
       .for("update", { of: documents });
     if (rows.length !== ids.length) throw notFound("A chapter");
@@ -82,8 +89,8 @@ export async function replaceInProject(
       );
       // A match that only exists across a line break or image is not editable, so nothing changes.
       if (edited.changes === 0) continue;
-      await snapshot(tx, { nodeId: row.nodeId, kind: "before_replace", name: null });
-      await writeState(tx, { userId, nodeId: row.nodeId, projectId, state: edited.state, day: input.day });
+      await snapshot(tx, { documentId: row.id, kind: "before_replace", name: null });
+      await writeState(tx, { userId, documentId: row.id, state: edited.state, day: input.day });
       changes += edited.changes;
       changedIds.push(row.nodeId);
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPlace, childrenOf, flatten } from "@/lib/tree";
+import { canPlace, childrenOf, flatten, plotsOf, siblingsOf } from "@/lib/tree";
 import type { NodeKind, Section, TreeNode } from "@/lib/types";
 
 describe("canPlace", () => {
@@ -21,6 +21,23 @@ describe("canPlace", () => {
     ["scene", "part", "body", false],
     ["scene", "scene", "body", false],
     ["page", "chapter", "body", false],
+    ["act", null, "body", true],
+    ["act", null, "front", false],
+    ["act", "act", "body", false],
+    ["act", "part", "body", false],
+    ["part", "act", "body", false],
+    ["chapter", "act", "body", true],
+    ["scene", "act", "body", false],
+    ["plot", null, "body", true],
+    ["plot", "act", "body", true],
+    ["plot", "part", "body", true],
+    ["plot", "chapter", "body", true],
+    ["plot", "scene", "body", false],
+    ["plot", "plot", "body", false],
+    ["plot", null, "front", false],
+    ["plot", null, "back", false],
+    ["scene", "plot", "body", false],
+    ["chapter", "plot", "body", false],
   ];
 
   it.each(cases)("%s under %s in %s is %s", (kind, parent, section, allowed) => {
@@ -37,6 +54,9 @@ function node(id: string, parentId: string | null, section: Section, position: n
     kind: "page",
     title: id,
     description: "",
+    notes: "",
+    status: null,
+    documentId: id,
     position,
     wordCount: 0,
     updatedAt: "2026-12-20T00:00:00.000Z",
@@ -74,5 +94,28 @@ describe("flatten and childrenOf", () => {
 
   it("returns an empty list for an empty tree", () => {
     expect(flatten([])).toEqual([]);
+  });
+});
+
+describe("plot points", () => {
+  const tree: TreeNode[] = [
+    { ...node("late", null, "body", 1), kind: "plot" },
+    { ...node("chapter", null, "body", 0), kind: "chapter" },
+    { ...node("early", null, "body", 0), kind: "plot" },
+    { ...node("act", null, "body", 1), kind: "act" },
+    { ...node("inside", "act", "body", 0), kind: "plot" },
+  ];
+  const ids = (nodes: TreeNode[]) => nodes.map((n) => n.id);
+
+  it("have an order of their own and stay out of the text", () => {
+    expect(ids(plotsOf(tree, null))).toEqual(["early", "late"]);
+    expect(ids(plotsOf(tree, "act"))).toEqual(["inside"]);
+    expect(ids(childrenOf(tree, null, "body"))).toEqual(["chapter", "act"]);
+    expect(ids(flatten(tree))).toEqual(["chapter", "act"]);
+  });
+
+  it("count only each other as siblings", () => {
+    expect(ids(siblingsOf(tree, null, "body", "plot"))).toEqual(["early", "late"]);
+    expect(ids(siblingsOf(tree, null, "body", "part"))).toEqual(["chapter", "act"]);
   });
 });

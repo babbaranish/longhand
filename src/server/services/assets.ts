@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { and, eq } from "drizzle-orm";
 import sharp from "sharp";
 import type { Asset, AssetMime } from "@/lib/types";
 import { uuid } from "@/lib/validation";
-import { db, schema } from "../db";
+import { db, schema, type Tx } from "../db";
 import { env } from "../env";
 import { AppError, notFound } from "../errors";
 import { getProject } from "./projects";
@@ -57,6 +58,39 @@ export async function processImage(bytes: Uint8Array): Promise<{ bytes: Uint8Arr
   }
 }
 
+const PICTURE_CHUNKS = new Set(["VP8 ", "VP8L", "VP8X", "ALPH"]);
+
+/** Whether a WebP holds one picture and nothing else: no EXIF, XMP, animation or bytes after the end. */
+function isPlainWebp(bytes: Uint8Array): boolean {
+  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at: number) => file.toString("latin1", at, at + 4);
+  if (file.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WEBP" || file.readUInt32LE(4) + 8 !== file.length) return false;
+  let at = 12;
+  while (at + 8 <= file.length) {
+    if (!PICTURE_CHUNKS.has(tag(at))) return false;
+    const size = file.readUInt32LE(at + 4);
+    at += 8 + size + (size % 2);
+  }
+  return at === file.length;
+}
+
+/** For an image from a Longhand file: kept as it is when Longhand made it, so that it never loses quality, else processed. */
+export async function processSavedImage(bytes: Uint8Array): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  if (isPlainWebp(bytes)) {
+    try {
+      const { width, height } = await sharp(bytes, { limitInputPixels: MAX_PIXELS }).metadata();
+      if (width <= MAX_EDGE && height <= MAX_EDGE) {
+        // Decoded in full, because the header alone does not prove that there is a picture.
+        await sharp(bytes, { limitInputPixels: MAX_PIXELS, failOn: "error" }).raw().toBuffer();
+        return { bytes, width, height };
+      }
+    } catch {
+      throw new AppError("invalid", UNREADABLE);
+    }
+  }
+  return processImage(bytes);
+}
+
 /** The id becomes a file path, so only a UUID is accepted and the result must stay inside the asset folder. */
 export function assetPath(id: string): string {
   if (!isId(id)) throw notFound(IMAGE);
@@ -82,6 +116,15 @@ async function writeFileAtomic(path: string, bytes: Uint8Array) {
     await rm(temp, { force: true });
     throw error;
   }
+}
+
+export const storeImage = (id: string, bytes: Uint8Array) => writeFileAtomic(assetPath(id), bytes);
+export const removeImage = (id: string) => rm(assetPath(id), { force: true });
+
+/** The ids of the writer's images whose file is there. */
+export async function listImages(tx: Tx, userId: string): Promise<Set<string>> {
+  const rows = await tx.select({ id: schema.assets.id }).from(schema.assets).where(eq(schema.assets.userId, userId));
+  return new Set(rows.map((row) => row.id).filter((id) => existsSync(assetPath(id))));
 }
 
 async function ownedRow(userId: string, assetId: string) {
@@ -110,9 +153,8 @@ export async function createAsset(
   if (input.projectId) await getProject(userId, input.projectId);
   const image = await processImage(input.bytes);
   const id = randomUUID();
-  const path = assetPath(id);
   // The file goes first so the row never points at nothing. A failed insert removes the file again.
-  await writeFileAtomic(path, image.bytes);
+  await storeImage(id, image.bytes);
   try {
     await db()
       .insert(schema.assets)
@@ -126,7 +168,7 @@ export async function createAsset(
         height: image.height,
       });
   } catch (error) {
-    await rm(path, { force: true });
+    await removeImage(id);
     throw error;
   }
   return { id, url: `/api/assets/${id}`, width: image.width, height: image.height };

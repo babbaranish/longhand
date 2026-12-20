@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import { localDay } from "@/lib/words";
 import { expect, test, type Api } from "./fixtures";
 import { download } from "./files";
-import { closeTool, manuscript, openBook } from "./workspace";
+import { closeTool, manuscript, openBook, savedStatus } from "./workspace";
 
 // README_IMAGES can also name another folder, to look at the pictures before replacing any.
 const IMAGES = process.env.README_IMAGES === "1" ? "docs/images" : (process.env.README_IMAGES ?? "");
@@ -106,7 +106,7 @@ test.describe("pictures for the README", () => {
     await openBook(page, id, opening);
     await remark(page, "It was lying in the flour", 6, "Plant the flour earlier, so this is not the first we hear of it.");
     await remark(page, "She wiped it on her apron", 6, "Blue thread again in chapter 4. Same knot?");
-    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(savedStatus(page)).toBeVisible();
     const settle = async () => {
       await manuscript(page).evaluate((element) => element.blur());
       await page.mouse.move(1_300, 890);

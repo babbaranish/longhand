@@ -5,18 +5,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { Button, IconButton } from "@/components/ui";
 import type { Project } from "@/lib/types";
-import { lastOpened, progressOfTarget, STATUS_LABELS, TYPE_LABELS } from "./format";
+import { lastOpened, progressOfTarget, statusLabel, TYPE_LABELS } from "./format";
+import type { BookChange } from "./library-query";
 import styles from "./shelf.module.css";
 
-export type ShelfView = "active" | "archived" | "deleted";
-export type BookChange = { archived: boolean } | { deleted: boolean };
-
 const link =
-  "inline-flex h-9 shrink-0 items-center rounded-sm px-3 text-sm font-medium text-ink transition-[background-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 max-md:h-11";
+  "inline-flex h-9 shrink-0 items-center rounded-sm px-3 text-sm font-medium text-ink transition-[background-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 touch:h-11";
 
 export function BookDetails({
   project,
-  view,
   opening,
   changing,
   onOpenBook,
@@ -24,14 +21,13 @@ export function BookDetails({
   onClose,
 }: {
   project: Project;
-  view: ShelfView;
   opening: boolean;
   changing: boolean;
   onOpenBook: () => void;
   onChange: (change: BookChange) => void;
   onClose: () => void;
 }) {
-  const { id, title, subtitle, type, status, genre, wordCount, targetWords, synopsis, coverAssetId } = project;
+  const { id, title, subtitle, type, status, genre, wordCount, targetWords, synopsis, coverAssetId, archivedAt, deletedAt } = project;
   const excerpt = synopsis || project.description;
 
   return (
@@ -67,7 +63,7 @@ export function BookDetails({
         {subtitle && <p className="mt-1 truncate font-serif text-ink-soft italic">{subtitle}</p>}
         <p className="mt-3 text-sm tabular-nums">{progressOfTarget(wordCount, targetWords)}</p>
         <p className="mt-0.5 truncate text-sm text-ink-soft">
-          {STATUS_LABELS[status]}, {genre ? `${genre.toLowerCase()} ` : ""}
+          {statusLabel(status)}, {genre ? `${genre.toLowerCase()} ` : ""}
           {TYPE_LABELS[type].toLowerCase()}
         </p>
         <p className="mt-0.5 text-sm text-ink-soft" suppressHydrationWarning>
@@ -75,7 +71,7 @@ export function BookDetails({
         </p>
         {excerpt && <p className="mt-3 line-clamp-3 font-serif text-[0.9375rem] leading-normal">{excerpt}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-1">
-          {view === "deleted" ? (
+          {deletedAt ? (
             <Button busy={changing} onClick={() => onChange({ deleted: false })}>Restore</Button>
           ) : (
             <>
@@ -85,9 +81,9 @@ export function BookDetails({
                 variant="quiet"
                 className="px-3"
                 disabled={changing}
-                onClick={() => onChange({ archived: view === "active" })}
+                onClick={() => onChange({ archived: !archivedAt })}
               >
-                {view === "active" ? "Archive" : "Unarchive"}
+                {archivedAt ? "Unarchive" : "Archive"}
               </Button>
               <Button variant="danger" className="px-3" disabled={changing} onClick={() => onChange({ deleted: true })}>
                 Delete

@@ -2,7 +2,7 @@
 
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Project } from "@/lib/types";
-import { lettering, spineHeight, spineThickness, targetGap } from "@/lib/spine";
+import { lettering, spineHeight, spineThickness, standsUpright, targetGap } from "@/lib/spine";
 import { progressOfTarget, TYPE_LABELS } from "./format";
 import styles from "./shelf.module.css";
 
@@ -65,7 +65,7 @@ export function Book({
         <span className={styles.joint} />
         <span className={styles.head} />
         <span className={styles.foot} />
-        <span className={styles.title} data-wrap={lines > 1 || undefined}>
+        <span className={styles.title} data-wrap={lines > 1 || undefined} data-upright={standsUpright(title) || undefined}>
           {text}
         </span>
       </button>

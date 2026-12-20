@@ -249,6 +249,35 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("entries service", () => {
     expect(matches).toHaveLength(1);
   });
 
+  it("saves one character field from an older page without undoing another, and keeps the other copy", async () => {
+    const name = `Ines ${randomUUID()}`;
+    const ines = await svc.createEntry(owner, { kind: "character", projectId: bookA, title: name, data: { age: "40", role: "Keeper" } });
+    await pause();
+    await svc.updateEntry(owner, ines.id, { data: { age: "41" } });
+    const saved = await svc.updateEntry(owner, ines.id, { data: { role: "Captain" }, basedOn: ines.updatedAt });
+    expect(saved.data).toEqual({ age: "41", role: "Captain" });
+    const copy = (await svc.listEntries(owner, bookA)).find((e) => e.title === `${name} (other copy)`);
+    expect(copy?.data).toEqual({ age: "41", role: "Keeper" });
+  });
+
+  it("removes a portrait with null, and refuses another user's picture", async () => {
+    const picture = { mime: "image/webp" as const, bytes: 1, width: 1, height: 1 };
+    const [mine, theirs] = await testDb
+      .insert(schema.assets)
+      .values([{ ...picture, userId: owner }, { ...picture, userId: other }])
+      .returning({ id: schema.assets.id });
+    const ines = await svc.createEntry(owner, { kind: "character", projectId: bookA, data: { role: "Keeper", portraitAssetId: mine.id } });
+    await expect(svc.updateEntry(owner, ines.id, { data: { portraitAssetId: theirs.id } })).rejects.toMatchObject({ code: "invalid" });
+    const removed = await svc.updateEntry(owner, ines.id, { data: { portraitAssetId: null } });
+    expect(removed.data).toEqual({ role: "Keeper", portraitAssetId: null });
+  });
+
+  it("keeps the longest note whole", async () => {
+    const note = await svc.createEntry(owner, { kind: "note", projectId: bookA });
+    const body = "海".repeat(200_000);
+    expect((await svc.updateEntry(owner, note.id, { body })).body).toBe(body);
+  });
+
   it("lists pinned entries first", async () => {
     const plain = await svc.createEntry(owner, { kind: "note", projectId: null, title: "Plain" });
     const pinned = await svc.createEntry(owner, { kind: "note", projectId: null, title: "Pinned", pinned: true });

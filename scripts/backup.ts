@@ -56,7 +56,8 @@ main(async () => {
     // Database first: an image added in between is then an extra file, never a missing one.
     const parts = [
       output(join(PG_BIN, "pg_dump"), [...LOCAL_ARGS, "--format=custom", database]),
-      output("/usr/bin/tar", ["--no-mac-metadata", "-cf", "-", "-C", dataDir, "."]),
+      // transfers/ holds half-finished uploads and downloads, not writing.
+      output("/usr/bin/tar", ["--no-mac-metadata", "--exclude", "./transfers", "-cf", "-", "-C", dataDir, "."]),
     ];
     for (const part of parts) {
       for await (const chunk of frame(part)) {

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import type { Project } from "@/lib/types";
+import type { Draft, Project } from "@/lib/types";
 import { docxText, download, pdfText } from "./files";
 import { SCREENS_DIR } from "./env";
 import { expect, test } from "./fixtures";
-import { UNREACHABLE } from "./workspace";
+import { savedStatus, UNREACHABLE } from "./workspace";
 
 test("book details save by themselves and are kept", async ({ page, api }) => {
   const { id } = await api.createBook("Draft Title");
@@ -15,7 +15,7 @@ test("book details save by themselves and are kept", async ({ page, api }) => {
   await page.getByLabel("Target words").fill("90000");
   await page.getByLabel("Synopsis").fill("Two sisters walk north.\n\nOnly one returns.");
   await page.getByLabel("Synopsis").blur();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(savedStatus(page)).toBeVisible();
   const read = async () => (await api.call<Project[]>("GET", "/api/projects?view=active")).find((book) => book.id === id);
   await expect.poll(read).toMatchObject({
     title: "The Salt Road", subtitle: "A Story of the Coast", genre: "Historical", status: "editing", targetWords: 90_000,
@@ -73,6 +73,90 @@ test("TXT, Word and PDF downloads are named after the book and hold its text", a
       expect(text, `${extension} holds ${part}`).toContain(part);
     }
     expect(text).not.toContain("This must not be printed.");
+  }
+});
+
+test("exports hold acts, scenes and the primary draft only", async ({ page, api }) => {
+  test.setTimeout(120_000);
+  const { id } = await api.createBook("Two Takes", { frontMatter: { acknowledgements: "Thanks to Ana." } });
+  const [loose] = await api.tree(id);
+  await api.call("PATCH", `/api/nodes/${loose.id}`, { deleted: true });
+  const act = await api.addNode(id, { kind: "act", title: "The Departure" });
+  const chapter = await api.addNode(id, { parentId: act.id, title: "Low Water" });
+  await api.write(chapter.id, ["The first telling."]);
+  const scene = await api.addNode(id, { parentId: chapter.id, kind: "scene", title: "The inn" });
+  await api.write(scene.id, ["The inn was full."]);
+  const plot = await api.addNode(id, { parentId: act.id, kind: "plot", title: "Secret plan" });
+  await api.call("PATCH", `/api/nodes/${plot.id}`, { description: "He did it." });
+  const second = await api.call<Draft>("POST", `/api/nodes/${chapter.id}/drafts`, { name: "Her side" });
+  await api.write(second.id, ["The second telling."]);
+  await page.goto(`/projects/${id}/details`);
+
+  for (const [primary, other] of [["The first telling.", "The second telling."], ["The second telling.", "The first telling."]]) {
+    for (const [row, read] of [["Plain text", (path: string) => readFileSync(path, "utf8")], ["Word document", docxText], ["PDF", pdfText]] as const) {
+      // Without spaces: macOS reads one in the PDF wherever two letters are set close together.
+      const bare = (words: string) => words.replace(/\s/g, "");
+      const text = bare(read((await download(page, row)).path));
+      const at = ["The Departure", "Low Water", primary, "The inn was full.", "Thanks to Ana."].map((part) => text.lastIndexOf(bare(part)));
+      expect(at, row).toEqual([...at].sort((a, b) => a - b));
+      expect(at, row).not.toContain(-1);
+      for (const hidden of [other, "Secret plan", "He did it.", "Her side"]) expect(text, row).not.toContain(bare(hidden));
+    }
+    await api.call("PATCH", `/api/documents/${second.id}`, { isPrimary: true });
+  }
+});
+
+test("a target that is not a number is never saved as empty", async ({ page, api }) => {
+  const { id } = await api.createBook("Target", { targetWords: 80_000 });
+  await page.goto(`/projects/${id}/details`);
+  const read = async () => (await api.call<Project[]>("GET", "/api/projects?view=active")).find((book) => book.id === id)!.targetWords;
+  const field = page.getByLabel("Target words");
+  for (const [typed, says] of [["12-", "Use a whole number, or leave it empty."], ["-", "Use a whole number, or leave it empty."], ["1.5", "Use a whole number, or leave it empty."], ["5000001", "Use 5,000,000 or less."], ["0", "Use 1 or more."]]) {
+    await field.fill("");
+    await field.pressSequentially(typed);
+    await field.blur();
+    await expect(page.getByText(says), typed).toBeVisible();
+    await expect(field).toHaveValue(typed);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    // Longer than the wait before a save.
+    await page.waitForTimeout(1_200);
+    expect(await read(), typed).not.toBeNull();
+    expect(await read(), typed).not.toBe(Number(typed));
+  }
+  await field.fill("90,000");
+  await field.blur();
+  await expect(field).not.toHaveAttribute("aria-invalid", "true");
+  await expect.poll(read).toBe(90_000);
+  await field.fill("");
+  await field.blur();
+  await expect.poll(read).toBeNull();
+});
+
+test("two windows with the same synopsis: neither text is lost", async ({ page, openBrowser, api, allowed }) => {
+  allowed.push(/Failed to load resource.* 409 /);
+  const { id } = await api.createBook("Two windows", { synopsis: "First." });
+  const other = await (await openBrowser()).newPage();
+  for (const each of [page, other]) await each.goto(`/projects/${id}/details`);
+  const read = async () => (await api.call<Project[]>("GET", "/api/projects?view=active")).find((book) => book.id === id)!.synopsis;
+  const box = page.getByRole("alert").filter({ hasText: "another device" });
+
+  for (const [choice, kept] of [["Keep my text", "Mine 1."], ["Use this text", "Theirs 2."]]) {
+    const round = kept.match(/\d/)![0];
+    await other.reload();
+    await other.getByLabel("Synopsis").fill(`Theirs ${round}.`);
+    await other.getByLabel("Synopsis").blur();
+    await expect.poll(read).toBe(`Theirs ${round}.`);
+    await page.getByLabel("Synopsis").fill(`Mine ${round}.`);
+    await page.getByLabel("Synopsis").blur();
+    await expect(box).toContainText(`Theirs ${round}.`);
+    await expect(page.getByLabel("Synopsis")).toHaveValue(`Mine ${round}.`);
+    expect(await read()).toBe(`Theirs ${round}.`);
+    if (round === "1") await page.screenshot({ path: `${SCREENS_DIR}/details-two-windows-1440.png` });
+    await box.getByRole("button", { name: choice }).click();
+    await expect(box).toHaveCount(0);
+    await expect(page.getByLabel("Synopsis")).toHaveValue(kept);
+    await expect.poll(read).toBe(kept);
+    await expect(savedStatus(page)).toBeVisible();
   }
 });
 

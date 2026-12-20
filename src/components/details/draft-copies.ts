@@ -33,6 +33,8 @@ export interface Copy {
   patch: Patch;
   /** The server value of the field when the edit was made. */
   base: unknown;
+  /** What the text is, in words, for fields that LABELS does not know. */
+  label?: string;
 }
 export type Copies = Record<string, Copy>;
 
@@ -48,6 +50,11 @@ const LABELS: Record<string, string> = {
   "frontMatter.dedication": "Dedication",
   "frontMatter.acknowledgements": "Acknowledgements",
 };
+
+/** Text set aside until the writer decides has a name of its own, so typing in the field does not replace it. */
+const ASIDE = /^aside:\d+:/;
+/** The field a copy belongs to, also when it was set aside. */
+export const fieldOf = (name: string) => name.replace(ASIDE, "");
 
 const key = (projectId: string) => `${PREFIX}${projectId}`;
 
@@ -65,19 +72,31 @@ function writeCopies(storage: CopyStorage, projectId: string, copies: Copies) {
   else storage.setItem(key(projectId), JSON.stringify(copies));
 }
 
-/** The copy store for one book. `serverValue` gives the value a new copy is based on. */
-export function keepCopies(storage: CopyStorage, projectId: string, serverValue: (name: string) => unknown) {
+/** The copy store for one book. `serverValue` gives the value a new copy is based on, `labelOf` its name in words. */
+export function keepCopies(
+  storage: CopyStorage, projectId: string, serverValue: (name: string) => unknown, labelOf?: (name: string) => string,
+) {
   return {
     write(name: string, patch: Patch) {
-      writeCopies(storage, projectId, {
-        ...readCopies(storage, projectId),
-        [name]: { patch, base: serverValue(name) ?? null },
-      });
+      const copies = readCopies(storage, projectId);
+      const label = copies[name]?.label ?? labelOf?.(name);
+      writeCopies(storage, projectId, { ...copies, [name]: { patch, base: serverValue(name) ?? null, label } });
     },
     clear(name: string) {
       const copies = readCopies(storage, projectId);
       delete copies[name];
       writeCopies(storage, projectId, copies);
+    },
+    /** Moves a field's copy aside and returns its new name. There can be several for one field. */
+    setAside(name: string): string {
+      if (ASIDE.test(name)) return name;
+      const { [name]: copy, ...copies } = readCopies(storage, projectId);
+      // By the clock, so names also differ in a browser that stores nothing.
+      let n = Date.now();
+      while (`aside:${n}:${name}` in copies) n += 1;
+      const aside = `aside:${n}:${name}`;
+      if (copy) writeCopies(storage, projectId, { ...copies, [aside]: copy });
+      return aside;
     },
   };
 }
@@ -87,7 +106,7 @@ export interface RestorePlan {
   drop: string[];
   /** Copies the server still has the base of. Sent. */
   send: { name: string; value: unknown }[];
-  /** Copies the server changed to something else. Shown to the writer, not sent. */
+  /** Copies the server changed to something else, and those set aside before. Shown to the writer, not sent. */
   conflict: { name: string; value: unknown }[];
 }
 
@@ -95,9 +114,9 @@ export function planRestore(copies: Copies, serverValue: (name: string) => unkno
   const plan: RestorePlan = { drop: [], send: [], conflict: [] };
   for (const [name, copy] of Object.entries(copies)) {
     const value = valueOfPatch(name, copy.patch);
-    const current = serverValue(name) ?? null;
+    const current = serverValue(fieldOf(name)) ?? null;
     if (sameValue(current, value)) plan.drop.push(name);
-    else if (sameValue(current, copy.base)) plan.send.push({ name, value });
+    else if (!ASIDE.test(name) && sameValue(current, copy.base)) plan.send.push({ name, value });
     else plan.conflict.push({ name, value });
   }
   return plan;
@@ -111,7 +130,7 @@ export function copiesText(storage: CopyStorage): string {
     const copies = readCopies(storage, storedKey.slice(PREFIX.length));
     for (const [name, copy] of Object.entries(copies)) {
       const value = valueOfPatch(name, copy.patch);
-      entries.push(`${LABELS[name] ?? name}\n${value == null ? "" : String(value)}`);
+      entries.push(`${copy.label ?? LABELS[fieldOf(name)] ?? fieldOf(name)}\n${value == null ? "" : String(value)}`);
     }
   }
   return entries.join("\n\n");
@@ -130,7 +149,7 @@ export function clearAllCopies(storage: CopyStorage) {
 
 /** The value a PATCH body carries for one field. */
 export function valueOfPatch(name: string, patch: Patch): unknown {
-  const [head, sub] = name.split(".");
+  const [head, sub] = fieldOf(name).split(".");
   return head === "frontMatter" ? (patch.frontMatter as Record<string, unknown> | undefined)?.[sub] : patch[head];
 }
 

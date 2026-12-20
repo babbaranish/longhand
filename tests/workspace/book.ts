@@ -1,8 +1,8 @@
-import type { NodeKind, Section, TreeNode } from "@/lib/types";
+import { TEXT_KINDS, type NodeKind, type Section, type TreeNode } from "@/lib/types";
 
 export const node = (
   id: string, kind: NodeKind, position: number, parentId: string | null = null, section: Section = "body", wordCount = 0,
-): TreeNode => ({ id, projectId: "book", parentId, section, kind, title: id, description: "", position, wordCount, updatedAt: "" });
+): TreeNode => ({ id, projectId: "book", parentId, section, kind, title: id, description: "", notes: "", status: null, documentId: TEXT_KINDS.includes(kind) ? id : null, position, wordCount, updatedAt: "" });
 
 /** Epigraph; The Quay (one, two with scenes a and b); The Light (three); About. */
 export const BOOK: TreeNode[] = [

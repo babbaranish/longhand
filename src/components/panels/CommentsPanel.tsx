@@ -14,18 +14,18 @@ const touch = () => matchMedia("(pointer: coarse)").matches;
 
 interface Props {
   editor: TiptapEditor | null;
-  /** the open chapter when it holds text */
-  nodeId: string | null;
+  /** the open draft */
+  documentId: string | null;
   shortcut: string;
 }
 
 /** The open chapter's comments. Everything shown here is plain text from the chapter's shared document. */
-export function CommentsPanel({ editor, nodeId, shortcut }: Props) {
-  if (!editor || !nodeId) return <p className="text-sm text-ink-soft">Open a chapter to see its comments.</p>;
-  return <Comments key={editor.instanceId} editor={editor} nodeId={nodeId} shortcut={shortcut} />;
+export function CommentsPanel({ editor, documentId, shortcut }: Props) {
+  if (!editor || !documentId) return <p className="text-sm text-ink-soft">Open a chapter to see its comments.</p>;
+  return <Comments key={editor.instanceId} editor={editor} documentId={documentId} shortcut={shortcut} />;
 }
 
-function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: string; shortcut: string }) {
+function Comments({ editor, documentId, shortcut }: { editor: TiptapEditor; documentId: string; shortcut: string }) {
   const toast = useToast();
   const panel = useRef<HTMLDivElement>(null);
   const here = useRef(false);
@@ -84,7 +84,7 @@ function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: 
   function remove(id: string) {
     const putBack = deleteComment(editor, id);
     // Keeps the chapter's document for as long as the message can be answered, also when another chapter is opened.
-    const leave = sessions().open(nodeId, () => {});
+    const leave = sessions().open(documentId, () => {});
     toast("Deleted the comment", { action: { label: "Undo", run: putBack }, onClose: leave });
   }
 
@@ -120,7 +120,7 @@ function Comments({ editor, nodeId, shortcut }: { editor: TiptapEditor; nodeId: 
       )}
       {resolved.length > 0 && (
         <details>
-          <summary className="cursor-pointer rounded-sm py-1 text-sm font-medium max-md:py-3">{`Resolved (${resolved.length})`}</summary>
+          <summary className="cursor-pointer rounded-sm py-1 text-sm font-medium touch:py-3">{`Resolved (${resolved.length})`}</summary>
           <ul aria-label="Resolved comments" className="mt-2 flex flex-col border-t border-line">{rows(resolved)}</ul>
         </details>
       )}
@@ -209,14 +209,14 @@ function Row({ editor, comment, active, editable, onDelete, passFocus, say }: {
       ) : (
         <div role="group" aria-label={`Comment on ${quote || "deleted text"}`} className="flex flex-wrap gap-1">
           {resolvedAt ? (
-            <Button variant="quiet" size="sm" className="max-md:h-11" disabled={!editable} onClick={(event) => resolve(event, null)}>Reopen</Button>
+            <Button variant="quiet" size="sm" className="touch:h-11" disabled={!editable} onClick={(event) => resolve(event, null)}>Reopen</Button>
           ) : (
             <>
-              <Button ref={editButton} variant="quiet" size="sm" className="max-md:h-11" disabled={!editable} onClick={() => setEditing(true)}>Edit</Button>
-              <Button variant="quiet" size="sm" className="max-md:h-11" disabled={!editable} onClick={(event) => resolve(event, new Date().toISOString())}>Resolve</Button>
+              <Button ref={editButton} variant="quiet" size="sm" className="touch:h-11" disabled={!editable} onClick={() => setEditing(true)}>Edit</Button>
+              <Button variant="quiet" size="sm" className="touch:h-11" disabled={!editable} onClick={(event) => resolve(event, new Date().toISOString())}>Resolve</Button>
             </>
           )}
-          <Button variant="quiet" size="sm" className="max-md:h-11" disabled={!editable} onClick={remove}>Delete</Button>
+          <Button variant="quiet" size="sm" className="touch:h-11" disabled={!editable} onClick={remove}>Delete</Button>
         </div>
       )}
     </li>
@@ -284,8 +284,8 @@ function CommentBox({ label, text: start, editable, keep = false, onText, onSave
         />
       </Field>
       <div className="flex gap-2">
-        <Button type="submit" size="sm" className="max-md:h-11" disabled={!editable || !text.trim()}>Save</Button>
-        <Button variant="quiet" size="sm" className="max-md:h-11" onClick={cancel}>Cancel</Button>
+        <Button type="submit" size="sm" className="touch:h-11" disabled={!editable || !text.trim()}>Save</Button>
+        <Button variant="quiet" size="sm" className="touch:h-11" onClick={cancel}>Cancel</Button>
       </div>
     </form>
   );

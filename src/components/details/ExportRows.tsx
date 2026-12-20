@@ -72,6 +72,23 @@ export function ExportRows({ projectId }: { projectId: string }) {
             </Button>
           </li>
         ))}
+        <li className="flex items-start justify-between gap-4 border-b border-line py-4">
+          <div className="grid gap-1">
+            <span className="text-sm font-medium">Longhand file (.longhand)</span>
+            <span className="text-sm text-ink-soft">
+              The whole book with its drafts, notes and images. You can import it into Longhand again.
+            </span>
+          </div>
+          {/* A plain link, so the browser writes a large book straight to the disk. */}
+          <a
+            href={`/api/projects/${projectId}/backup`}
+            download
+            aria-label="Download a Longhand file"
+            className="inline-flex h-7 shrink-0 items-center rounded-sm border border-line-strong px-2.5 text-xs font-medium transition-[background-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 touch:h-11"
+          >
+            Download
+          </a>
+        </li>
       </ul>
       {error && (
         <p role="alert" className="text-sm text-danger">

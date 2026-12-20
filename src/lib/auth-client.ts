@@ -23,6 +23,9 @@ const MESSAGES: Record<string, string> = {
 const SIGN_IN_CLOSED = "The passkey prompt was closed or timed out. Try again when you are ready.";
 const NOT_MADE = "No passkey was made. The prompt was closed or timed out. Try again.";
 
+/** The server did not take the setup code or recovery code that was typed. */
+export class CodeError extends ApiError {}
+
 /** Turns Better Auth's result into data, or an error whose message can be shown as it is. */
 async function run<T>(request: Promise<Result<T>>, closed = NOT_MADE): Promise<T> {
   const { data, error } = await request.catch(() => {
@@ -31,6 +34,7 @@ async function run<T>(request: Promise<Result<T>>, closed = NOT_MADE): Promise<T
   if (!error) return data as T;
   const { status, code = "", message } = error;
   if (status === 429) throw new ApiError("rate_limited", "Too many tries. Wait five minutes, then try again.");
+  if (code === "LONGHAND" && message && status === 401) throw new CodeError("invalid", message);
   if (code === "LONGHAND" && message) throw new ApiError(status === 409 ? "conflict" : "invalid", message);
   if (code === "SESSION_NOT_FRESH") throw new ApiError("forbidden", "Confirm it's you with your passkey, then try again.");
   if (MESSAGES[code]) throw new ApiError("invalid", MESSAGES[code]);

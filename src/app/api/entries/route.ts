@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { parse, readJson, withUser } from "@/server/http";
-import { createEntry, listDeletedEntries, listEntries } from "@/server/services/entries";
+import { createEntry, ENTRY_BYTES, listDeletedEntries, listEntries } from "@/server/services/entries";
 import { ENTRY_KINDS } from "@/lib/types";
 import { entryCreate, uuid } from "@/lib/validation";
 
@@ -18,5 +18,5 @@ export const GET = withUser(async ({ userId, request }) => {
 });
 
 export const POST = withUser(async ({ userId, request }) =>
-  createEntry(userId, await readJson(request, entryCreate)),
+  createEntry(userId, await readJson(request, entryCreate, ENTRY_BYTES)),
 );

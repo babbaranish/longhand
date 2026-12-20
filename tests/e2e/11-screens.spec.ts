@@ -2,9 +2,9 @@ import type { Page } from "@playwright/test";
 import { SCREENS_DIR } from "./env";
 import { expect, SIGNED_OUT, test, type Api } from "./fixtures";
 import { prose } from "./prose";
-import { closeTool, manuscript, openBook, openTool } from "./workspace";
+import { closeTool, manuscript, openBook, openChapters, openTool } from "./workspace";
 
-const TOOLS = ["Search", "Checks", "Versions", "Characters", "Comments", "Notes", "Goals"];
+const TOOLS = ["Drafts", "Search", "Checks", "Versions", "Characters", "Comments", "Notes", "Goals"];
 
 async function exampleBook(api: Api) {
   const { id } = await api.createBook("The Salt Road", {
@@ -21,9 +21,11 @@ async function exampleBook(api: Api) {
     await api.write(chapter.id, prose(words, words));
   }
   await api.call("POST", `/api/documents/${first.id}/versions`, { name: "Before the rewrite" });
-  await api.call("POST", "/api/entries", { kind: "character", projectId: id, title: "Ines Duarte", data: { role: "Lighthouse keeper" } });
-  await api.call("POST", "/api/entries", { kind: "note", projectId: id, title: "Tide tables", body: "High water at six.", tags: ["sea"], pinned: true });
-  return { id, first: first.id };
+  await api.addNode(id, { kind: "plot", title: "The lamp goes out", parentId: part.id });
+  const draft = await api.call<{ id: string }>("POST", `/api/nodes/${first.id}/drafts`, { name: "Told by Marta", copyOf: first.id });
+  const character = await api.call<{ id: string }>("POST", "/api/entries", { kind: "character", projectId: id, title: "Ines Duarte", data: { role: "Lighthouse keeper" } });
+  const note = await api.call<{ id: string }>("POST", "/api/entries", { kind: "note", projectId: id, title: "Tide tables", body: "High water at six.", tags: ["sea"], pinned: true });
+  return { id, first: first.id, draft: draft.id, character: character.id, note: note.id };
 }
 
 /** Nothing may be wider than the window, neither the page nor the part that scrolls the text. */
@@ -31,7 +33,7 @@ async function shoot(page: Page, name: string, fullPage = false) {
   await page.screenshot({ path: `${SCREENS_DIR}/${name}.png`, fullPage, animations: "disabled" });
   const widths = await page.evaluate(() => {
     const whole = [document.documentElement, document.body].map(({ tagName, scrollWidth, clientWidth }) => ({ tagName, over: scrollWidth - clientWidth }));
-    const text = document.getElementById("page");
+    const text = ["page", "view"].map((id) => document.getElementById(id)).find((main) => main?.checkVisibility());
     if (!text) return whole;
     // The page cuts off what is too wide, so look for something visible that would be cut. Hidden tooltips do not count,
     // nor does a row made to scroll sideways, such as the toolbar on a phone.
@@ -62,9 +64,9 @@ for (const scheme of ["light", "dark"] as const) {
 
       test(`shelf, settings and details, ${at}`, async ({ page, api }) => {
         await page.goto("/");
-        await expect(page.getByRole("button", { name: /Start your first book/ })).toBeVisible();
+        await expect(page.getByRole("button", { name: /Start (your first|a new) book/ })).toBeVisible();
         await shoot(page, `shelf-empty-${at}`);
-        await page.getByRole("button", { name: /Start your first book/ }).click();
+        await page.getByRole("button", { name: /Start (your first|a new) book/ }).click();
         await shoot(page, `new-book-${at}`);
         const { id } = await exampleBook(api);
         const shelf = [
@@ -76,6 +78,9 @@ for (const scheme of ["light", "dark"] as const) {
           await api.write((await api.tree(book.id))[0].id, prose(1_500 * (i + 1), i + 1));
         }
         await page.goto("/");
+        await expect(page.getByRole("link", { name: "The Salt Road" })).toBeVisible();
+        await shoot(page, `covers-${at}`);
+        await page.getByRole("button", { name: "Shelf", exact: true }).click();
         await expect(page.getByRole("button", { name: /^The Salt Road\. / })).toBeVisible();
         await shoot(page, `shelf-books-${at}`);
         await page.getByRole("button", { name: /^The Salt Road\. / }).click();
@@ -95,7 +100,7 @@ for (const scheme of ["light", "dark"] as const) {
 
       test(`workspace and every panel, ${at}`, async ({ page, api }) => {
         test.setTimeout(120_000);
-        const { id, first } = await exampleBook(api);
+        const { id, first, draft, character, note } = await exampleBook(api);
         await openBook(page, id, first);
         await expect(page.locator(".manuscript p").nth(3)).toBeAttached();
         // Before the first key or click, so that a toolbar left off until then fails here.
@@ -127,7 +132,7 @@ for (const scheme of ["light", "dark"] as const) {
           }
           if (tool === "Comments") await expect(page.getByText("Is this the right day?")).toBeVisible();
           if (tool === "Versions") await expect(page.getByRole("button", { name: /^Before the rewrite/ })).toBeVisible();
-          if (tool === "Goals") await expect(page.getByRole("region", { name: "All books" })).toBeVisible();
+          if (tool === "Goals") await expect(page.getByRole("heading", { name: "Words written" })).toBeVisible();
           if (tool === "Characters") await expect(page.getByRole("button", { name: /Ines Duarte/ })).toBeVisible();
           if (tool === "Notes") await expect(page.getByRole("button", { name: /Tide tables/ })).toBeVisible();
           await page.waitForTimeout(250);
@@ -135,12 +140,22 @@ for (const scheme of ["light", "dark"] as const) {
           await closeTool(page);
         }
         if (width < 1024) {
-          await page.getByRole("button", { name: "Chapters", exact: true }).click();
-          await expect(page.getByRole("tree", { name: "Chapters" })).toBeVisible();
+          await openChapters(page);
           await page.waitForTimeout(250);
           await shoot(page, `workspace-chapters-${at}`);
           await closeTool(page);
         }
+        for (const [name, query, ready] of [
+          ["outline", "outline", page.getByRole("heading", { name: "Outline", exact: true })],
+          ["character", `character&entry=${character}`, page.getByRole("heading", { name: "Ines Duarte", exact: true })],
+          ["note", `note&entry=${note}`, page.getByRole("heading", { name: "Tide tables", exact: true })],
+          ["compare", `compare&left=${first}&right=${draft}`, page.locator("#view .manuscript").first()],
+        ] as const) {
+          await page.goto(`/projects/${id}?node=${first}&view=${query}`);
+          await expect(ready).toBeVisible();
+          await shoot(page, `workspace-${name}-${at}`);
+        }
+        await openBook(page, id, first);
         await page.keyboard.press("Meta+Shift+f");
         await expect(page.getByRole("button", { name: "Leave focus mode" })).toBeVisible();
         await shoot(page, `focus-mode-${at}`);

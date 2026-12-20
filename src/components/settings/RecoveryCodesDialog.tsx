@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { RecoveryCodes } from "@/components/auth/RecoveryCodes";
 import { Button } from "@/components/ui";
+import { dialogBox } from "@/components/ui/Dialog";
 import { regenerateRecoveryCodes } from "@/lib/auth-client";
 import { errorMessage } from "./actions";
 
@@ -60,9 +61,9 @@ export function RecoveryCodesDialog({ open, onClose }: { open: boolean; onClose:
       onClick={(event) => {
         if (event.target === event.currentTarget && !codes) onClose();
       }}
-      className="m-auto max-h-[85dvh] w-full max-w-[30rem] overflow-y-auto rounded-md border border-line bg-raised p-0 text-ink shadow-float backdrop:bg-(--scrim)"
+      className={dialogBox}
     >
-      <div className="grid gap-4 p-5">
+      <div className="grid gap-4 p-5 max-md:pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <h2 id={titleId} className="text-base font-semibold">
           Make new recovery codes
         </h2>
@@ -80,7 +81,7 @@ export function RecoveryCodesDialog({ open, onClose }: { open: boolean; onClose:
                 {error}
               </p>
             )}
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button variant="quiet" onClick={onClose}>
                 Cancel
               </Button>

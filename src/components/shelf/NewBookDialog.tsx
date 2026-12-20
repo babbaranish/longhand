@@ -1,15 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useState, type FormEvent } from "react";
-import { Button, Dialog, Field, Input, Select } from "@/components/ui";
+import { useId, useState } from "react";
+import { z } from "zod";
+import { Button, Dialog, Field, Input, Select, useFieldErrors } from "@/components/ui";
 import { api } from "@/lib/api";
 import { CLOTHS, PROJECT_TYPES, type Cloth, type Project, type ProjectType } from "@/lib/types";
-import { number, parseTarget, SUGGESTED_TARGETS, TYPE_LABELS } from "./format";
+import { CLOTH_LABELS, number, parseTarget, SUGGESTED_TARGETS, TYPE_LABELS } from "./format";
 
-const CLOTH_LABELS: Record<Cloth, string> = {
-  bottle: "Bottle green", oxblood: "Oxblood", navy: "Navy", ochre: "Ochre", plum: "Plum", slate: "Slate",
-};
+const fields = z.object({
+  title: z.string().trim().min(1, "Give the book a title. You can change it later."),
+  target: z.string().refine((text) => parseTarget(text) !== undefined, "Use a whole number up to 5,000,000, or leave it empty."),
+});
 
 export function NewBookDialog({
   open,
@@ -27,28 +29,22 @@ export function NewBookDialog({
   // null until the writer types one, so the suggestion can follow the type.
   const [typedTarget, setTypedTarget] = useState<string | null>(null);
   const [cloth, setCloth] = useState(firstCloth);
-  const [errors, setErrors] = useState<{ title?: string; target?: string; form?: string }>({});
+  const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const target = typedTarget ?? number(SUGGESTED_TARGETS[type]);
 
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
-    const targetWords = parseTarget(target);
-    const found = {
-      title: title.trim() ? undefined : "Give the book a title. You can change it later.",
-      target: targetWords === undefined ? "Use a whole number up to 5,000,000, or leave it empty." : undefined,
-    };
-    setErrors(found);
-    if (found.title || found.target) return;
+  const { errors, valid, formProps } = useFieldErrors(fields, { title, target });
 
+  async function create() {
+    if (busy) return;
+    setProblem(null);
     setBusy(true);
     try {
-      const project = await api<Project>("/api/projects", { body: { title, type, targetWords, cloth } });
+      const project = await api<Project>("/api/projects", { body: { title, type, targetWords: parseTarget(target), cloth } });
       // Stays busy until the new book replaces this page.
       router.push(`/projects/${project.id}`);
     } catch (error) {
-      setErrors({ form: (error as Error).message });
+      setProblem((error as Error).message);
       setBusy(false);
     }
   }
@@ -65,9 +61,9 @@ export function NewBookDialog({
         </>
       }
     >
-      <form id={formId} onSubmit={create} noValidate className="grid gap-4">
-        <Field label="Title" error={errors.title}>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} autoComplete="off" autoFocus />
+      <form id={formId} {...formProps(() => void create())} className="grid gap-4">
+        <Field label="Title" required error={errors.title} valid={valid.title}>
+          <Input name="title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} autoComplete="off" autoFocus />
         </Field>
         <div className="grid items-start gap-4 md:grid-cols-2">
           <Field label="Type">
@@ -75,8 +71,9 @@ export function NewBookDialog({
               {PROJECT_TYPES.map((t) => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}
             </Select>
           </Field>
-          <Field label="Target words" hint="Leave empty for no target." error={errors.target}>
+          <Field label="Target words" hint="Leave empty for no target." error={errors.target} valid={valid.target}>
             <Input
+              name="target"
               value={target}
               onChange={(e) => setTypedTarget(e.target.value)}
               inputMode="numeric"
@@ -105,7 +102,7 @@ export function NewBookDialog({
           </div>
           <p className="mt-2 text-sm text-ink-soft">{CLOTH_LABELS[cloth]}</p>
         </fieldset>
-        {errors.form && <p role="alert" className="text-sm text-danger">{errors.form}</p>}
+        {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       </form>
     </Dialog>
   );

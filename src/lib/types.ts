@@ -13,9 +13,18 @@ export type Cloth = (typeof CLOTHS)[number];
 export const SECTIONS = ["front", "body", "back"] as const;
 export type Section = (typeof SECTIONS)[number];
 
-/** part > chapter > scene in the body. "page" is a front or back matter page. Parts hold no text. */
-export const NODE_KINDS = ["part", "chapter", "scene", "page"] as const;
+/**
+ * Act or part > chapter > scene in the body. Acts are placed exactly like parts. "page" is a front or back matter page.
+ * "plot" is a key plot point: it can sit at the top level of the body or in an act, part or chapter. It belongs to the
+ * outline only, never to the book's text, the chapter list, search or exports.
+ */
+export const NODE_KINDS = ["act", "part", "chapter", "scene", "page", "plot"] as const;
 export type NodeKind = (typeof NODE_KINDS)[number];
+/** The kinds that have drafts. The others never have a row in documents. */
+export const TEXT_KINDS: readonly NodeKind[] = ["chapter", "scene", "page"];
+
+export const NODE_STATUSES = ["planned", "drafting", "revising", "done"] as const;
+export type NodeStatus = (typeof NODE_STATUSES)[number];
 
 export const VERSION_KINDS = ["auto", "named", "before_restore", "before_replace"] as const;
 export type VersionKind = (typeof VERSION_KINDS)[number];
@@ -32,7 +41,7 @@ export interface FrontMatter {
   acknowledgements?: string;
 }
 
-/** Character fields. Notes leave this empty. */
+/** Character fields. Notes use only the category. */
 export interface EntryData {
   age?: string;
   role?: string;
@@ -42,7 +51,11 @@ export interface EntryData {
   motivation?: string;
   strengths?: string;
   weaknesses?: string;
-  portraitAssetId?: string;
+  relationships?: string;
+  development?: string;
+  portraitAssetId?: string | null;
+  /** Notes only. */
+  category?: string;
 }
 
 /** Dates are ISO strings everywhere outside the database layer. */
@@ -60,6 +73,8 @@ export interface Project {
   wordCount: number;
   coverAssetId: string | null;
   frontMatter: FrontMatter;
+  /** Live chapters, without scenes, pages or parts. */
+  chapterCount: number;
   lastOpenedAt: string | null;
   archivedAt: string | null;
   deletedAt: string | null;
@@ -74,18 +89,41 @@ export interface TreeNode {
   section: Section;
   kind: NodeKind;
   title: string;
+  /** The summary in the outline. */
   description: string;
+  /** Planning notes in the outline. */
+  notes: string;
+  /** null until the writer sets one: show "planned" without words and "drafting" with words. */
+  status: NodeStatus | null;
   position: number;
+  /** Words in the primary draft. */
   wordCount: number;
+  /** The primary draft. null for kinds without text. */
+  documentId: string | null;
+  updatedAt: string;
+}
+
+export interface Draft {
+  id: string;
+  nodeId: string;
+  name: string;
+  /** The one that counts for the book, search and exports. Every chapter has exactly one. */
+  isPrimary: boolean;
+  wordCount: number;
+  createdAt: string;
   updatedAt: string;
 }
 
 export interface DocumentState {
+  /** The draft. Text, versions, browser copies and syncing are all per draft. */
+  documentId: string;
   nodeId: string;
   /** base64 of a full Yjs state update */
   state: string;
   revision: number;
   wordCount: number;
+  /** when the server last stored this draft */
+  savedAt: string;
 }
 
 export interface SyncRequest {
@@ -101,15 +139,23 @@ export interface SyncResponse {
   /** base64 Yjs update holding what the client is missing */
   update: string;
   revision: number;
+  /** words in this draft */
   wordCount: number;
+  /** words in the whole book, counting primary drafts only */
   projectWordCount: number;
+  /** when the server last stored this draft */
+  savedAt: string;
+  /** words written on the request's day, after this save */
+  today: { project: number; all: number };
+  /** This draft was deleted in another window. Its text is stored, but the writer must be told and offered to restore it. */
+  deleted?: true;
   /** The server is missing earlier edits. The browser must send its whole chapter before this counts as saved. */
   resend?: true;
 }
 
 export interface VersionInfo {
   id: string;
-  nodeId: string;
+  documentId: string;
   kind: VersionKind;
   name: string | null;
   wordCount: number;
@@ -151,9 +197,106 @@ export interface SearchHit {
   excerpts: { text: string; start: number; end: number }[];
 }
 
+/** A manuscript's numbers, counted in the browser while typing with the rules in lib/words.ts. */
+export interface TextStats {
+  words: number;
+  characters: number;
+  paragraphs: number;
+}
+
+export const GOAL_KINDS = ["daily", "weekly", "monthly", "chapter", "book", "milestone"] as const;
+export type GoalKind = (typeof GOAL_KINDS)[number];
+
+/**
+ * The daily goal for every book together is Preferences.dailyGoal, not a row: daily rows always name a book.
+ * Whether a goal is active, paused, completed or overdue is worked out in lib/goals.ts and never stored.
+ */
+export interface Goal {
+  id: string;
+  /** null counts every book */
+  projectId: string | null;
+  /** chapter goals only */
+  nodeId: string | null;
+  kind: GoalKind;
+  title: string;
+  /**
+   * A book goal's target is the book's own targetWords: the service reads and writes it there, so there is one number.
+   * null on a book or chapter goal counts chapters marked done; null on a milestone means finished by hand.
+   */
+  targetWords: number | null;
+  /** YYYY-MM-DD */
+  dueOn: string | null;
+  pausedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const TRANSFER_KINDS = ["backup", "export"] as const;
+export type TransferKind = (typeof TRANSFER_KINDS)[number];
+export const TRANSFER_STATUSES = ["running", "done", "failed"] as const;
+export type TransferStatus = (typeof TRANSFER_STATUSES)[number];
+
+export interface Transfer {
+  id: string;
+  /** null for the whole library */
+  projectId: string | null;
+  kind: TransferKind;
+  status: TransferStatus;
+  fileName: string;
+  bytesTotal: number | null;
+  bytesDone: number;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+/** What a Longhand file holds, shown before anything is added. */
+export interface ImportPreview {
+  id: string;
+  books: {
+    /** the book's id in the file */
+    sourceId: string;
+    title: string;
+    words: number;
+    chapters: number;
+    /** a book here that came from the same one, if there is one */
+    existing: { id: string; title: string; words: number; updatedAt: string; deleted: boolean } | null;
+  }[];
+  /** notes and characters that belong to no book */
+  looseEntries: number;
+  exportedAt: string;
+}
+
+/** "replace" adds the book from the file and moves the one that is here to Deleted. Nothing is ever overwritten. */
+export type ImportMode = "copy" | "replace" | "skip";
+
+/** A book read from a Word, Markdown or text file in the browser. content is the editor's JSON. */
+export interface ManuscriptImport {
+  title: string;
+  chapters: { title: string; content: unknown }[];
+}
+
+export interface DriveStatus {
+  folderId: string;
+  /** null until the writer has pasted the script's address */
+  scriptUrl: string | null;
+  checkedAt: string | null;
+  lastBackupAt: string | null;
+}
+
+export interface DriveFile {
+  id: string;
+  name: string;
+  bytes: number;
+  modifiedAt: string;
+}
+
 export interface WritingStats {
   today: number;
   week: number;
+  /** since the first of the month */
+  month: number;
   streak: number;
   /** last 14 local days, oldest first */
   days: { day: string; words: number }[];
@@ -168,7 +311,7 @@ export type Theme = (typeof THEMES)[number];
 export const EDITOR_FONTS = ["literata", "instrument", "system-serif", "typewriter"] as const;
 export type EditorFont = (typeof EDITOR_FONTS)[number];
 
-export const TOOL_PANELS = ["checks", "search", "versions", "characters", "comments", "notes", "goals"] as const;
+export const TOOL_PANELS = ["outline", "drafts", "checks", "search", "versions", "characters", "comments", "notes", "goals"] as const;
 export type ToolPanel = (typeof TOOL_PANELS)[number];
 
 export const TOOLBAR_ITEMS = [
@@ -196,7 +339,9 @@ export interface Preferences {
   chaptersOpen: boolean;
   /** Tiptap key syntax, for example "Mod-Shift-f" */
   shortcuts: Record<ShortcutAction, string>;
+  /** words a day in every book together; 0 is off */
   dailyGoal: number;
+  dailyGoalPaused: boolean;
   dictionary: string[];
   ignoredRules: string[];
   /** underline spelling, grammar and repeated words without the checks panel */
@@ -224,6 +369,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     checkWord: "Mod-'",
   },
   dailyGoal: 500,
+  dailyGoalPaused: false,
   dictionary: [],
   ignoredRules: [],
   underlineChecks: true,

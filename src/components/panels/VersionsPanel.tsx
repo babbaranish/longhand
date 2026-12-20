@@ -7,7 +7,10 @@ import type { VersionInfo, VersionKind } from "@/lib/types";
 import { localDay } from "@/lib/words";
 
 interface Props {
-  nodeId: string | null;
+  /** the open draft */
+  documentId: string | null;
+  /** The draft's name, shown when the chapter has more than one. */
+  draftName?: string | null;
   onBeforeRestore(): Promise<void>;
   onRestored(): Promise<void>;
   /** true while the editor must stay read-only (from before the save until the pull ends) */
@@ -31,13 +34,13 @@ const KIND_LABEL: Record<Exclude<VersionKind, "named">, string> = {
   before_replace: "Before replacing words",
 };
 
-export function VersionsPanel({ nodeId, ...props }: Props) {
-  if (!nodeId) return <Note>Open a chapter to see its versions.</Note>;
-  return <VersionsBody key={nodeId} nodeId={nodeId} {...props} />;
+export function VersionsPanel({ documentId, ...props }: Props) {
+  if (!documentId) return <Note>Open a chapter to see its versions.</Note>;
+  return <VersionsBody key={documentId} documentId={documentId} {...props} />;
 }
 
-// Keyed by chapter in VersionsPanel, so switching chapters drops all state and late responses.
-function VersionsBody({ nodeId, onBeforeRestore, onRestored, onRestoring }: Props & { nodeId: string }) {
+// Keyed by draft in VersionsPanel, so switching drafts drops all state and late responses.
+function VersionsBody({ documentId, draftName, onBeforeRestore, onRestored, onRestoring }: Props & { documentId: string }) {
   const toast = useToast();
   const [run, setRun] = useState(0);
   const [list, setList] = useState<ListState | null>(null);
@@ -58,13 +61,13 @@ function VersionsBody({ nodeId, onBeforeRestore, onRestored, onRestoring }: Prop
 
   useEffect(() => {
     const controller = new AbortController();
-    api<VersionInfo[]>(`/api/documents/${nodeId}/versions`, { signal: controller.signal })
+    api<VersionInfo[]>(`/api/documents/${documentId}/versions`, { signal: controller.signal })
       .then((items) => setList({ run, items, failed: false }))
       .catch(() => {
         if (!controller.signal.aborted) setList({ run, items: [], failed: true });
       });
     return () => controller.abort();
-  }, [nodeId, run]);
+  }, [documentId, run]);
 
   useEffect(() => {
     if (!openId) return;
@@ -203,8 +206,9 @@ function VersionsBody({ nodeId, onBeforeRestore, onRestored, onRestoring }: Prop
   return (
     <div className="flex flex-col gap-6">
       {pullNotice}
+      {draftName && <h3 className="font-serif text-base wrap-anywhere">{`Versions of “${draftName}”`}</h3>}
       <SaveForm
-        nodeId={nodeId}
+        documentId={documentId}
         beforeSave={onBeforeRestore}
         onSaved={() => setRun((n) => n + 1)}
       />
@@ -226,7 +230,7 @@ function VersionsBody({ nodeId, onBeforeRestore, onRestored, onRestoring }: Prop
   );
 }
 
-function SaveForm({ nodeId, beforeSave, onSaved }: { nodeId: string; beforeSave(): Promise<void>; onSaved(): void }) {
+function SaveForm({ documentId, beforeSave, onSaved }: { documentId: string; beforeSave(): Promise<void>; onSaved(): void }) {
   const toast = useToast();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -236,7 +240,7 @@ function SaveForm({ nodeId, beforeSave, onSaved }: { nodeId: string; beforeSave(
     setSaving(true);
     try {
       await beforeSave();
-      await api(`/api/documents/${nodeId}/versions`, { method: "POST", body: { name: trimmed } });
+      await api(`/api/documents/${documentId}/versions`, { method: "POST", body: { name: trimmed } });
       setName("");
       onSaved();
       toast("Saved this version");
@@ -304,7 +308,7 @@ function VersionList({ items, onOpen, focusId }: { items: VersionInfo[]; onOpen(
                     <span className="shrink-0 tabular-nums text-ink-soft">{clock(version.createdAt)}</span>
                   </span>
                   <span className="text-xs tabular-nums text-ink-soft">
-                    {diff === null ? words(version.wordCount) : `${words(version.wordCount)}, ${signed(diff)}`}
+                    {!diff ? words(version.wordCount) : `${words(version.wordCount)}, ${signed(diff)}`}
                   </span>
                 </button>
               </li>

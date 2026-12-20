@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { plainMessage } from "@/lib/plain-message";
 import type { ApiErrorBody, ApiErrorCode } from "@/lib/types";
 import { env } from "./env";
 import { AppError } from "./errors";
@@ -73,8 +74,8 @@ export async function readJson<T extends z.ZodType>(
 export function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
   const parsed = schema.safeParse(value);
   if (parsed.success) return parsed.data;
-  const issue = parsed.error.issues[0];
-  throw new AppError("invalid", `${issue?.path.join(".") || "Request"}: ${issue?.message ?? "is not valid"}`);
+  const [issue] = parsed.error.issues;
+  throw new AppError("invalid", issue.path.length > 0 ? plainMessage(issue) : "The request could not be read.");
 }
 
 export async function readBytes(request: Request, maxBytes: number): Promise<Uint8Array> {

@@ -119,6 +119,75 @@
   border: 2px solid var(--stamp);
 }
 
+/*
+ * The other view: a row for each book on a phone, a wall of covers from 40rem.
+ * Cards out of sight are not laid out, which keeps hundreds of them quick. That also clips them, so the focus
+ * ring lies inside the padding.
+ */
+.covers {
+  display: grid;
+  gap: 0.5rem;
+  margin-inline: -0.5rem;
+}
+.card {
+  position: relative;
+  display: flex;
+  gap: 1rem;
+  min-width: 0;
+  padding: 0.5rem;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 11rem;
+}
+.face {
+  position: relative;
+  flex: none;
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: 6.25rem;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 1px 3px 3px 1px;
+  background: var(--cloth);
+  color: var(--cloth-ink);
+  box-shadow: var(--shadow-lift);
+  transition: transform 250ms var(--ease-out);
+}
+.faceTitle {
+  display: -webkit-box;
+  max-width: 84%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  font-family: var(--font-serif);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+/* The whole card opens the book: the link's box reaches over it. */
+.cardLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+}
+.cardLink:focus-visible { outline: none; }
+.cardLink:focus-visible::after { outline: 2px solid var(--green); outline-offset: -2px; }
+
+@media (width >= 40rem) {
+  .covers {
+    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+    gap: 1.5rem 1rem;
+  }
+  .card { flex-direction: column; contain-intrinsic-size: auto 31rem; }
+  .face { width: 100%; }
+  .faceTitle { max-width: 78%; font-size: 1.375rem; }
+  .card:has(.cardLink:hover) .face { transform: translateY(-4px); }
+}
+
 /* The place kept for a first book: a finished novel, turned to face the writer, in outline. */
 .first {
   --height: clamp(285px, 45dvh, 480px);
@@ -224,6 +293,9 @@
     border-radius: 3px 3px 0 0;
     transition: transform 380ms var(--ease-out), box-shadow 380ms var(--ease-out);
   }
+  .title:not([data-upright]) { text-orientation: sideways; }
+  /* A short book is thinner than a fingertip. */
+  @media (pointer: coarse) { .spine { min-block-size: 44px; } }
   button.spine:hover { transform: translateY(-5px); }
   .book[data-open] .spine {
     transform: translateY(calc(-1 * var(--lift)));

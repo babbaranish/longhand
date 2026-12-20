@@ -13,7 +13,7 @@ export class ApiError extends Error {
 /** The only way client code talks to the server. */
 export async function api<T>(
   path: string,
-  init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {},
+  init: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {},
 ): Promise<T> {
   let response: Response;
   const isRaw = init.body instanceof Blob;
