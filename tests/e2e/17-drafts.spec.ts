@@ -111,6 +111,8 @@ test("typing while switching drafts never puts a letter in the other one", async
     const shown = (await manuscript(page).textContent())!.length;
     await expect.poll(async () => (await held())[next]).toBe(shown);
     if (!overlapping) await expect.poll(async () => (await held())[at]).toBe(before[at] + 9);
+    // The draft that was left is saved a moment later.
+    else await expect.poll(async () => (await held())[at]).toBeGreaterThanOrEqual(before[at] + 3);
     const now = await held();
     const gained = now.map((length, i) => length - before[i]);
     const where = `round ${round}, ${names[at]} to ${names[next]}, gained ${gained}`;
