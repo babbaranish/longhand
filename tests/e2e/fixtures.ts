@@ -240,7 +240,9 @@ export const test = base.extend<Fixtures, { signedIn: string }>({
     async ({ allowed }, provide) => {
       const problems: string[] = [];
       await provide(problems);
-      expect(problems.filter((problem) => !allowed.some((pattern) => pattern.test(problem)))).toEqual([]);
+      // Chrome sometimes asks for this by itself. The app names its icon in the page.
+      const ignored = [/404 .*\/favicon\.ico/, ...allowed];
+      expect(problems.filter((problem) => !ignored.some((pattern) => pattern.test(problem)))).toEqual([]);
     },
     { auto: true },
   ],

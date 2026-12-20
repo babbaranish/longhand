@@ -70,6 +70,7 @@ test("a slip is underlined while writing, and its card fixes it with one undo", 
   const { id } = await api.createBook("While writing");
   const [chapter] = await api.tree(id);
   await openBook(page, id);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type(SLIP, { delay: 40 });
   await expect(slip(page)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Checks", exact: true, level: 2 })).toHaveCount(0);
@@ -120,6 +121,7 @@ test("the switch in Settings turns underlining off, also after a reload", async 
 test("the keyboard opens the card, and Escape goes back to the text", async ({ page, api }) => {
   const { id } = await api.createBook("Card by keyboard");
   await openBook(page, id);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("This is grammr", { delay: 40 });
   await page.keyboard.type(" issue", { delay: 40 });
   await expect(slip(page)).toBeVisible({ timeout: 30_000 });

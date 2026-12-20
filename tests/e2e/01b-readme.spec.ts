@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import type { Page } from "@playwright/test";
+import type { Draft, NodeStatus } from "@/lib/types";
 import { localDay } from "@/lib/words";
 import { expect, test, type Api } from "./fixtures";
 import { download } from "./files";
-import { closeTool, manuscript, openBook, savedStatus } from "./workspace";
+import { manuscript, openBook, openTool, savedStatus } from "./workspace";
 
 // README_IMAGES can also name another folder, to look at the pictures before replacing any.
 const IMAGES = process.env.README_IMAGES === "1" ? "docs/images" : (process.env.README_IMAGES ?? "");
@@ -43,19 +44,35 @@ async function novel(api: Api) {
     frontMatter: { author: "A. N. Author", dedication: "For whoever left the light on." },
   });
   const [first] = await api.tree(id);
-  const low = await api.addNode(id, { kind: "part", title: "Low Water" });
-  const high = await api.addNode(id, { kind: "part", title: "High Water" });
-  for (const [part, title, words] of [
-    [low, "The Second Key", 0], [low, "Four Hours", 2_900], [low, "What the Shutters Kept", 1_700],
-    [high, "A Cup Still Warm", 3_400], [high, "The Keeper’s Arithmetic", 2_100], [high, "Back Before the Bell", 900],
-  ] as const) {
-    const chapter = await api.addNode(id, { title, parentId: part.id });
+  const low = await api.addNode(id, { kind: "act", title: "Low Water" });
+  const high = await api.addNode(id, { kind: "act", title: "High Water" });
+  const nodes: Record<string, string> = {};
+  const add = async (kind: "chapter" | "scene", parentId: string, title: string, status: NodeStatus, words: number) => {
+    const { id: node } = await api.addNode(id, { kind, title, parentId });
+    await api.call("PATCH", `/api/nodes/${node}`, { status });
     // Only the opening counts as written today.
-    if (!words) await api.write(chapter.id, OPENING);
-    await api.write(chapter.id, words ? filler(words) : [...LATER, ...filler(1_200)], YESTERDAY);
-  }
+    if (!words) await api.write(node, OPENING);
+    await api.write(node, words ? filler(words) : [...LATER, ...filler(1_200)], YESTERDAY);
+    nodes[title] = node;
+    return node;
+  };
+  const opening = await add("chapter", low.id, "The Second Key", "revising", 0);
+  const hours = await add("chapter", low.id, "Four Hours", "done", 1_900);
+  await add("scene", hours, "The boat under the wall", "done", 700);
+  await add("scene", hours, "Two keys, one door", "done", 600);
+  await add("chapter", low.id, "What the Shutters Kept", "done", 1_700);
+  const cup = await add("chapter", high.id, "A Cup Still Warm", "revising", 2_300);
+  await add("scene", cup, "Thirty-one steps", "revising", 900);
+  await add("chapter", high.id, "The Keeper’s Arithmetic", "drafting", 2_100);
+  await add("chapter", high.id, "Back Before the Bell", "drafting", 900);
   await api.call("PATCH", `/api/nodes/${first.id}`, { deleted: true });
-  return { id, opening: (await api.tree(id)).find((node) => node.title === "The Second Key")!.id };
+
+  const draft = await api.call<Draft>("POST", `/api/nodes/${opening}/drafts`, { name: "Her uncle tells it" });
+  await api.write(draft.id, LATER, YESTERDAY);
+  await api.call("POST", "/api/goals", { projectId: id, kind: "monthly", targetWords: 20_000 });
+  await api.call("POST", "/api/goals", { projectId: id, kind: "chapter", nodeId: nodes["Back Before the Bell"], targetWords: 2_500 });
+  await api.call("PATCH", "/api/preferences", { dailyGoal: 500, dictionary: ["Odile"] });
+  return { id, opening };
 }
 
 async function remark(page: Page, paragraph: string, words: number, text: string) {
@@ -97,7 +114,8 @@ test.describe("pictures for the README", () => {
     for (const [title, cloth, words, target, status] of [
       ["Letters to a Clockmaker", "oxblood", 6_200, 8_000, "editing"], ["Nine Winters of Salt", "navy", 11_000, 30_000, "drafting"],
       ["The Orchard Ledger", "ochre", 3_100, 12_000, "drafting"], ["Small Hours", "plum", 1_300, null, "outlining"],
-      ["An Inventory of Fog", "slate", 400, 40_000, "idea"],
+      ["An Inventory of Fog", "slate", 400, 40_000, "idea"], ["The Understudy’s Winter", "bottle", 8_400, 8_000, "completed"],
+      ["Salt for the Wedding", "oxblood", 1_900, 9_000, "outlining"], ["Tin Roof Almanac", "slate", 4_700, 6_000, "editing"],
     ] as const) {
       const book = await api.createBook(title, { cloth, targetWords: target, status });
       await api.write((await api.tree(book.id))[0].id, filler(words), YESTERDAY);
@@ -115,14 +133,17 @@ test.describe("pictures for the README", () => {
     };
     await settle();
     await page.screenshot({ path: `${IMAGES}/workspace-light.png`, animations: "disabled" });
-    await closeTool(page);
+    await openTool(page, "Goals");
     await page.emulateMedia({ colorScheme: "dark" });
     await settle();
     await page.screenshot({ path: `${IMAGES}/workspace-dark.png`, animations: "disabled" });
     await page.emulateMedia({ colorScheme: "light" });
 
     await page.goto("/");
+    await page.getByRole("button", { name: "Shelf", exact: true }).click();
     await expect(page.getByRole("button", { name: /^The Lamp House\. / })).toBeVisible();
+    await page.mouse.move(1_300, 890);
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.waitForTimeout(600);
     await page.screenshot({ path: `${IMAGES}/shelf-light.png`, animations: "disabled" });
 

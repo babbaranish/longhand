@@ -150,6 +150,7 @@ test("how much a crash straight after typing or pasting takes", async ({ context
         await openBook(page, id);
         await page.route("**/api/documents/*/sync", (route) => route.abort());
         const cdp = await context.newCDPSession(page);
+        await expect(manuscript(page)).toBeFocused();
         if (name.startsWith("typed")) await page.keyboard.type(text, { delay: 60 });
         else {
           await manuscript(page).evaluate((element, pasted) => {

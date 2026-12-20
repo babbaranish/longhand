@@ -61,6 +61,7 @@ test("versions: save one, see what changed, look at it and restore it", async ({
   const { id } = await api.createBook("Versions");
   const [chapter] = await api.tree(id);
   await openBook(page, id);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("The first draft.");
   await openTool(page, "Versions");
   await page.getByLabel("Name this version").fill("Before the rewrite");

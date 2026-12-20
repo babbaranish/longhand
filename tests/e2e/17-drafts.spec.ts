@@ -320,6 +320,7 @@ test("drafts can be switched and written offline, and both arrive after", async 
   await openTool(page, "Drafts");
   await openRow(page, "Other").click();
   await expect(manuscript(page)).toHaveText("");
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("Two.");
   await expectSaved(page, api, ids[1], "Two.");
   await openRow(page, "First draft").click();

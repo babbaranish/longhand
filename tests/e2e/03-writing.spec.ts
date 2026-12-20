@@ -55,6 +55,7 @@ test("bold, italic, undo and redo from the keyboard", async ({ page, api }) => {
   const { id } = await api.createBook("Keys");
   const [chapter] = await api.tree(id);
   await openBook(page, id);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("plain ");
   await page.keyboard.press("Meta+b");
   await page.keyboard.type("strong");
@@ -86,6 +87,7 @@ test("headings, lists, quote, scene break, link, undo and redo from the toolbar"
   const text = manuscript(page);
   await openBook(page, id);
 
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("Opening");
   await page.keyboard.press("Enter");
   await bar.getByRole("button", { name: /text style$/ }).click();
@@ -185,6 +187,7 @@ test("the editor uses the chosen font, toolbar and shortcuts", async ({ page, ap
   expect(style.fontSize).toBe("22px");
   await expect(page.getByRole("toolbar", { name: "Formatting" }).getByRole("button")).toHaveText(["", ""]);
   await expect(page.getByRole("toolbar").getByRole("button", { name: "Italic" })).toHaveCount(0);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("Scene");
   await page.keyboard.press("F9");
   await expect(manuscript(page).locator("hr.scene-break")).toHaveCount(1);

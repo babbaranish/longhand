@@ -16,6 +16,7 @@ for (const server of ["reachable", "unreachable"] as const) {
     const cdp = await context.newCDPSession(page);
     const crashed = page.waitForEvent("crash");
     // As fast as a person types. 60 keys in the same instant as the crash do not reach the browser's storage.
+    await expect(manuscript(page)).toBeFocused();
     await page.keyboard.type(SENTENCE, { delay: 60 });
     // Never answers, because the page that would is gone.
     cdp.send("Page.crash").catch(() => {});
@@ -34,6 +35,7 @@ for (const server of ["reachable", "unreachable"] as const) {
     const [chapter] = await api.tree(id);
     await openBook(page, id);
     if (server === "unreachable") await page.route("**/api/documents/*/sync", (route) => route.abort());
+    await expect(manuscript(page)).toBeFocused();
     await page.keyboard.type(SENTENCE);
     // Asked for within a few milliseconds of the last key.
     await closeTab(page);
@@ -54,6 +56,7 @@ test("a reload in the middle of typing loses nothing", async ({ page, api }) => 
   const { id } = await api.createBook("Reload");
   const [chapter] = await api.tree(id);
   await openBook(page, id);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type(SENTENCE);
   await page.reload();
   await expect(manuscript(page)).toHaveText(SENTENCE);
@@ -66,6 +69,7 @@ test("text left by a crash is sent from the shelf, without opening the book", as
   const [chapter] = await api.tree(id);
   await openBook(page, id);
   await page.route("**/api/documents/*/sync", (route) => route.abort());
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type(SENTENCE);
   await page.close();
   expect(await api.text(chapter.id)).toBe("");
@@ -78,6 +82,7 @@ test("offline writing is kept and sent when the connection is back", async ({ pa
   const { id } = await api.createBook("Offline");
   const [chapter] = await api.tree(id);
   await openBook(page, id);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("Online. ");
   await expectSaved(page, api, chapter.id, "Online. ");
   await context.setOffline(true);
@@ -96,6 +101,7 @@ test("offline writing survives closing the tab before the connection is back", a
   const [chapter] = await api.tree(id);
   await openBook(page, id);
   await context.setOffline(true);
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type(SENTENCE);
   await closeTab(page);
   await context.setOffline(false);
@@ -113,6 +119,7 @@ test("typing goes on through server errors, and everything arrives after", async
   await openBook(page, id);
 
   await page.route(sync, (route) => route.abort());
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("Aborted. ");
   await expect(keptNotice(page)).toBeVisible();
   await page.unroute(sync);
@@ -139,6 +146,7 @@ test("an answer that never comes back does not duplicate text", async ({ page, a
     await route.fetch();
     await route.abort();
   });
+  await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type(SENTENCE);
   await expect.poll(() => api.text(chapter.id)).toBe(SENTENCE);
   await page.unroute(sync);
