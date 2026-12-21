@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findMatches } from "@/lib/find";
+import { findMatches, replacementFor } from "@/lib/find";
 
 const find = (text: string, query: string, options: { matchCase?: boolean; wholeWord?: boolean } = {}) =>
   findMatches(text, { query, matchCase: false, wholeWord: false, ...options });
@@ -85,5 +85,52 @@ describe("findMatches", () => {
     const elapsed = performance.now() - started;
     expect(hits).toHaveLength(40_000);
     expect(elapsed).toBeLessThan(200);
+  });
+});
+
+describe("replacementFor", () => {
+  const loose = (found: string, replacement: string) => replacementFor(found, replacement, false);
+
+  it("capitalises the first letter when the found text starts with a capital", () => {
+    expect(loose("The old captain", "the old skipper")).toBe("The old skipper");
+    expect(loose("the old captain", "the old skipper")).toBe("the old skipper");
+    expect(loose("the old Captain", "the old skipper")).toBe("the old skipper");
+    expect(loose("the old captain", "Marta")).toBe("Marta");
+    // One capital letter is a word that starts with a capital, not a word in capitals.
+    expect(loose("I", "we")).toBe("We");
+  });
+
+  it("uses capitals when all of the found text is in capitals", () => {
+    expect(loose("THE OLD CAPTAIN", "the old skipper")).toBe("THE OLD SKIPPER");
+    expect(loose("DON\u2019T", "do not")).toBe("DO NOT");
+  });
+
+  it("uses the text as typed with match case on", () => {
+    expect(replacementFor("The captain", "the skipper", true)).toBe("the skipper");
+    expect(replacementFor("CAPTAIN", "Skipper", true)).toBe("Skipper");
+  });
+
+  it("knows accents, composed or not, and scripts without capitals", () => {
+    expect(loose("\u00C9mile", "\u00E9lan")).toBe("\u00C9lan");
+    expect(loose("E\u0301mile", "e\u0301lan")).toBe("E\u0301lan");
+    expect(loose("\u00C9T\u00C9", "\u00E0 no\u00EBl")).toBe("\u00C0 NO\u00CBL");
+    expect(loose("\u0928\u0926\u0940", "river")).toBe("river");
+  });
+
+  it("leaves digits alone", () => {
+    expect(loose("3 Cats", "four dogs")).toBe("four dogs");
+    expect(loose("Three cats", "3 dogs")).toBe("3 dogs");
+    expect(loose("1984", "the year")).toBe("the year");
+  });
+
+  it("looks past a quote at the start", () => {
+    expect(loose("\u201CThe captain", "\u201Cthe skipper")).toBe("\u201CThe skipper");
+    expect(loose('"The', "a")).toBe("A");
+    expect(loose("The", "'tis")).toBe("'Tis");
+  });
+
+  it("allows an empty replacement", () => {
+    expect(loose("The", "")).toBe("");
+    expect(loose("THE", "")).toBe("");
   });
 });

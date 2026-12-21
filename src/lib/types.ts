@@ -191,9 +191,11 @@ export interface SearchOptions {
 
 export interface SearchHit {
   nodeId: string;
+  /** the primary draft, the one that was searched */
+  documentId: string;
   nodeTitle: string;
   count: number;
-  /** up to 3 excerpts; [start, end) marks the match inside text */
+  /** the first matches of the chapter, up to 3, in order; [start, end) marks the match inside text */
   excerpts: { text: string; start: number; end: number }[];
 }
 
@@ -249,6 +251,8 @@ export interface Transfer {
   error: string | null;
   createdAt: string;
   finishedAt: string | null;
+  /** made by itself, not by a press of the button */
+  auto: boolean;
 }
 
 /** What a Longhand file holds, shown before anything is added. */
@@ -260,16 +264,50 @@ export interface ImportPreview {
     title: string;
     words: number;
     chapters: number;
-    /** a book here that came from the same one, if there is one */
-    existing: { id: string; title: string; words: number; updatedAt: string; deleted: boolean } | null;
+    /** what else is in it. drafts are the ones beside the main draft of a chapter */
+    also: { drafts: number; versions: number; characters: number; notes: number; pictures: number };
+    /** it was in Deleted when the file was made */
+    deleted: boolean;
+    /** a book here that came from the same one, if there is one. same: nothing in the text, outline, notes or goals differs */
+    existing: { id: string; title: string; words: number; updatedAt: string; deleted: boolean; same: boolean } | null;
   }[];
-  /** notes and characters that belong to no book */
+  /** notes and characters that belong to no book and are not here yet */
   looseEntries: number;
+  /** goals for every book together that are not here yet */
+  looseGoals: number;
+  /** words of the personal dictionary that are not here yet */
+  dictionaryWords: number;
+  /** the file has settings that can be brought back */
+  settings: boolean;
+  /** no book was ever made here */
+  firstUse: boolean;
   exportedAt: string;
 }
 
 /** "replace" adds the book from the file and moves the one that is here to Deleted. Nothing is ever overwritten. */
 export type ImportMode = "copy" | "replace" | "skip";
+
+export interface ImportChoices {
+  /** existingId: the book the writer was shown as the one to replace. Nothing is added when it would be another one by now. */
+  books: { sourceId: string; mode: ImportMode; existingId?: string }[];
+  /** the notes, characters and goals that belong to no book */
+  looseEntries: boolean;
+  /** Settings of the file take the place of the ones here. Missing dictionary words are added either way. */
+  settings?: boolean;
+}
+
+/** What an import added. */
+export interface ImportResult {
+  projectIds: string[];
+  /** the same books in the same order, with the titles they got */
+  books: { id: string; title: string; archived: boolean }[];
+  looseEntries: number;
+  looseGoals: number;
+  dictionaryWords: number;
+  settings: boolean;
+  /** the theme that came with the settings */
+  theme: Theme | null;
+}
 
 /** A book read from a Word, Markdown or text file in the browser. content is the editor's JSON. */
 export interface ManuscriptImport {
@@ -277,12 +315,20 @@ export interface ManuscriptImport {
   chapters: { title: string; content: unknown }[];
 }
 
+/** Hours between automatic backups: every 6 or 12 hours, once a day, once a week. */
+export const AUTO_BACKUP_HOURS = [6, 12, 24, 168] as const;
+export type AutoBackupHours = (typeof AUTO_BACKUP_HOURS)[number];
+
 export interface DriveStatus {
   folderId: string;
   /** null until the writer has pasted the script's address */
   scriptUrl: string | null;
   checkedAt: string | null;
   lastBackupAt: string | null;
+  /** null when automatic backup is off */
+  autoHours: AutoBackupHours | null;
+  /** null when automatic backup is off. In the past when one is due, also while nothing new was written to back up. */
+  nextBackupAt: string | null;
 }
 
 export interface DriveFile {

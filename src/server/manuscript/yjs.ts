@@ -1,7 +1,8 @@
 import type { JSONContent } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
-import { leafBlocks, plainText } from "@/lib/manuscript/plain-text";
+import { fillBlank } from "@/lib/editor/blank";
+import { leafBlocks, leafText, plainText } from "@/lib/manuscript/plain-text";
 import { YJS_FIELD } from "@/lib/types";
 import { AppError } from "@/server/errors";
 
@@ -41,9 +42,12 @@ function readVector(stateVector: Uint8Array): Map<number, number> {
 
 const content = (doc: Y.Doc) => doc.getXmlFragment(YJS_FIELD);
 
-/** No content at all, not even a blank paragraph: two windows would each add their own. */
+/** One blank paragraph, the same one that every window would add. */
 export function emptyState(): Uint8Array {
-  return withDoc(new Uint8Array([0, 0]), (doc) => Y.encodeStateAsUpdate(doc));
+  return withDoc(new Uint8Array([0, 0]), (doc) => {
+    fillBlank(doc);
+    return Y.encodeStateAsUpdate(doc);
+  });
 }
 
 /** Returns `state` itself, the same object, when the update brings nothing new. */
@@ -154,7 +158,11 @@ export function appendText(state: Uint8Array, paragraphs: string[]): Uint8Array 
       block.insert(0, [new Y.XmlText(text)]);
       return block;
     });
-    content(doc).insert(content(doc).length, blocks);
+    const old = content(doc);
+    // The blank paragraph of an empty chapter must not stand in front.
+    const first = old.get(0);
+    if (old.length === 1 && first instanceof Y.XmlElement && first.nodeName === "paragraph" && !leafText(first)) old.delete(0, 1);
+    old.insert(old.length, blocks);
     return Y.encodeStateAsUpdate(doc);
   });
 }

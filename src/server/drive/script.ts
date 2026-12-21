@@ -1,5 +1,5 @@
 /** Raise this with every change to the script below. Longhand then asks for the new script to be copied. */
-export const SCRIPT_VERSION = 1;
+export const SCRIPT_VERSION = 2;
 
 // No backticks and no dollar-brace in here: the text sits in a template. It runs in the writer's own Google account.
 const SOURCE = String.raw`// Longhand's helper for Google Drive, version VERSION_HERE.
@@ -23,25 +23,46 @@ function doGet() {
 function doPost(e) {
   try {
     const request = JSON.parse(e.postData.contents);
-    if (hash(request.secret) !== hash(SECRET)) return reply({ ok: false, error: "secret" });
+    if (hash(request.secret) !== hash(SECRET)) throw failure("secret");
     const action = ACTIONS.get(request.action);
-    if (!action) return reply({ ok: false, error: "action" });
+    if (!action) throw failure("action");
     return reply({ ...action(request), ok: true, version: VERSION_HERE });
   } catch (error) {
-    return reply({ ok: false, error: error.reason || "failed", status: error.status || null });
+    const reason = error.reason || (/too many times/i.test(error.message) ? "quota" : "failed");
+    return reply({ ok: false, error: reason, status: error.status || null, version: VERSION_HERE });
   }
 }
 
-// Run this one by hand if Google asks for permission again.
+// Run this one by hand to allow the access Google asks for, and allow all of it.
+function allowAccess() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+}
+
+// Never called, and it must stay. Google reads this code to decide which access to ask for. Without a line that makes a
+// file it asks for read-only access, and then every backup is refused.
+function needsToWrite() {
+  DriveApp.createFile("Longhand", "");
+}
+
+// Also opens an upload, to be sure that saving works. Nothing is sent to it, so no file is made.
 function check() {
-  const folder = DriveApp.getFolderById(FOLDER);
+  const folder = json(API + "/" + FOLDER + "?supportsAllDrives=true&fields=" + encodeURIComponent("name,trashed,capabilities/canAddChildren"));
+  if (folder.trashed) throw failure("folder");
+  if (folder.capabilities && folder.capabilities.canAddChildren === false) throw failure("readonly");
+  const upload = start({ name: "Longhand check", mimeType: "text/plain", size: 1 });
   let sharing = "UNKNOWN";
   try {
-    sharing = String(folder.getSharingAccess());
+    sharing = String(DriveApp.getFolderById(FOLDER).getSharingAccess());
   } catch (error) {
     // Some shared drives do not tell.
   }
-  return { folder: folder.getName(), sharing: sharing };
+  let account = "";
+  try {
+    account = Session.getEffectiveUser().getEmail() || "";
+  } catch (error) {
+    // Some work accounts do not tell.
+  }
+  return { folder: folder.name, sharing: sharing, account: account, session: upload.session };
 }
 
 function list(request) {
@@ -78,12 +99,12 @@ function read(request) {
   const from = Number(request.from || 0);
   if (!Number.isInteger(from) || from < 0 || from > size) throw failure("failed");
   const end = Math.min(from + PIECE, size);
-  const bytes = from === end ? [] : call(API + "/" + request.id + "?alt=media&supportsAllDrives=true", {
+  const data = from === end ? "" : Utilities.base64Encode(call(API + "/" + request.id + "?alt=media&supportsAllDrives=true", {
     headers: { Range: "bytes=" + from + "-" + (end - 1) },
-  }).getContent();
+  }).getContent());
   return {
     ...about,
-    data: Utilities.base64Encode(bytes),
+    data: data,
     next: end < size ? end : null,
     size: size,
     sha256: file.sha256Checksum || null,
@@ -94,11 +115,20 @@ function call(url, options) {
   const headers = { Authorization: "Bearer " + ScriptApp.getOAuthToken(), ...options.headers };
   const response = UrlFetchApp.fetch(url, { ...options, headers: headers, muteHttpExceptions: true });
   const status = response.getResponseCode();
-  if (status >= 300) {
-    const text = response.getContentText();
-    throw failure(/storageQuotaExceeded/.test(text) ? "full" : /accessNotConfigured|SERVICE_DISABLED/.test(text) ? "service" : "drive", status);
-  }
+  if (status >= 300) throw failure(why(url, status, response.getContentText()), status);
   return response;
+}
+
+// Google's own words for what went wrong. They are the same in every language.
+function why(url, status, text) {
+  if (/accessNotConfigured|SERVICE_DISABLED/.test(text)) return "service";
+  if (/insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT|appNotAuthorizedToFile/.test(text) || status === 401) return "scope";
+  if (/storageQuotaExceeded/.test(text)) return "full";
+  if (/dailyLimitExceeded|quotaExceeded/.test(text)) return "quota";
+  if (/rateLimitExceeded/i.test(text) || status === 429 || status >= 500) return "busy";
+  if (/insufficientFilePermissions|insufficientParentPermissions|cannotAddParent/.test(text)) return "readonly";
+  if (status === 404) return url.startsWith(UPLOAD) || url.includes(FOLDER) ? "folder" : "not_found";
+  return "drive";
 }
 
 function json(url) {

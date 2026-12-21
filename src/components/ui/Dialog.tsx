@@ -15,12 +15,15 @@ export function Dialog({
   title,
   children,
   footer,
+  wide = false,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** Room for two columns of text. */
+  wide?: boolean;
 }) {
   const titleId = useId();
   const { ref, onClick } = useNativeDialog({ open, modal: true });
@@ -32,7 +35,7 @@ export function Dialog({
       // React also passes on the close of a dialog opened from inside this one.
       onClose={(event) => { if (event.target === event.currentTarget) onClose(); }}
       onClick={onClick}
-      className={cx(dialogBox, "transition-[translate,opacity] duration-150 ease-out starting:translate-y-2 starting:opacity-0")}
+      className={cx(dialogBox, wide && "md:max-w-[min(72rem,calc(100vw-2rem))]", "transition-[translate,opacity] duration-150 ease-out starting:translate-y-2 starting:opacity-0")}
     >
       <div className="grid gap-4 p-5 max-md:pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <h2 id={titleId} className="text-base font-semibold">

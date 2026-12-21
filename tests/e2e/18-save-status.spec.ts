@@ -2,7 +2,7 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { DEFAULT_PREFERENCES, type Entry, type Goal, type Preferences, type Project, type TreeNode } from "@/lib/types";
 import { expect, test, type Api } from "./fixtures";
 import { prose } from "./prose";
-import { closeTool, expectSaved, manuscript, openBook, openTool, savedStatus, toEnd, UNREACHABLE } from "./workspace";
+import { closeTool, expectSaved, manuscript, openBook, openTool, row, savedStatus, toEnd, UNREACHABLE } from "./workspace";
 
 const SYNC = "**/api/documents/*/sync";
 const SAYS = /^(Unsaved changes|Saving…|Saved automatically|Saved manually|Save failed)$/;
@@ -165,11 +165,53 @@ test("offline says so, keeps the words through a reload of the connection, and s
   await toEnd(page);
   await context.setOffline(true);
   await page.keyboard.type(" Offline.");
-  await expect(says(bar(page))).toHaveText("Save failed");
-  await expect(notice(page, "Your words are kept in this browser")).toBeVisible();
+  // Nothing is lost, so nothing is red.
+  const calm = bar(page).getByText("Offline, kept in this browser", { exact: true });
+  await expect(calm).toBeVisible();
+  const colours = (one: Locator) => one.evaluate((element) => {
+    const { color, backgroundColor } = getComputedStyle(element);
+    return [color, backgroundColor];
+  });
+  const [grey] = await colours(bar(page).getByText(/in the book$/).first());
+  expect((await colours(calm))[0]).toBe(grey);
+  const line = notice(page, "Your words are kept in this browser");
+  await expect(line).toBeVisible();
+  expect((await colours(line))[0]).toBe(grey);
+  await expect(page.getByText("Save failed")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("offline.png") });
   await context.setOffline(false);
   await expectSaved(page, api, chapter, "Here. Offline.", 35_000);
   await expect(notice(page, "Your words are kept in this browser")).toHaveCount(0);
+});
+
+test("a message stands clear of the line that says offline, and a title that is only here is still a failure", async ({ page, context, api, allowed }) => {
+  allowed.push(UNREACHABLE);
+  const { id, chapter } = await book(api, "Clear", ["Here."]);
+  await openBook(page, id);
+  await page.waitForLoadState("networkidle");
+  await toEnd(page);
+  await context.setOffline(true);
+  await page.keyboard.type(" Offline.");
+  const line = notice(page, "Your words are kept in this browser");
+  await expect(line).toBeVisible();
+  await row(page, /Chapter 1/).focus();
+  await page.keyboard.press("F2");
+  await page.keyboard.type("Not sent");
+  await page.keyboard.press("Enter");
+  const message = page.locator("[data-toast-id]");
+  await expect(message).toBeVisible();
+  await expect(says(bar(page))).toHaveText("Save failed");
+  // The line gives the reason of what really failed, and not that the words are safe.
+  await expect(line).toHaveCount(0);
+  const reason = page.locator("p").filter({ hasText: /^Longhand can't reach the server\. Try again when it's back\.$/ });
+  await expect(reason).toBeVisible();
+  const { y, height } = (await message.boundingBox())!;
+  expect(y + height).toBeLessThanOrEqual((await reason.boundingBox())!.y);
+  await page.screenshot({ path: test.info().outputPath("offline-message.png") });
+  await context.setOffline(false);
+  await expect.poll(() => api.text(chapter), { timeout: 35_000 }).toBe("Here. Offline.");
+  await bar(page).getByRole("button", { name: "Retry" }).click();
+  await expect(savedStatus(page)).toBeVisible();
 });
 
 test("slow answers, and answers that come in the wrong order, never undo or hide a letter", async ({ page, api }) => {

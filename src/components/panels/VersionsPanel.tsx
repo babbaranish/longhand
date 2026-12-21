@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { VersionCompare } from "@/components/drafts/VersionCompare";
 import { Button, Field, Input, useToast } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import type { VersionInfo, VersionKind } from "@/lib/types";
@@ -49,6 +50,7 @@ function VersionsBody({ documentId, draftName, onBeforeRestore, onRestored, onRe
   const [failedId, setFailedId] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [restoring, setRestoring] = useState(false);
+  const [comparing, setComparing] = useState(false);
   // Focus moves to the view's heading on open and back to the row that was opened on return.
   const viewHeading = useRef<HTMLHeadingElement>(null);
   const [returnId, setReturnId] = useState<string | null>(null);
@@ -183,11 +185,17 @@ function VersionsBody({ documentId, draftName, onBeforeRestore, onRestored, onRe
             <Button variant="primary" busy={restoring} onClick={() => restore(detail.info)}>
               Restore this version
             </Button>
+            <Button variant="outline" onClick={() => setComparing(true)}>
+              Compare with now
+            </Button>
             <Button variant="quiet" onClick={back}>
               Back to list
             </Button>
           </div>
         </div>
+        {comparing && (
+          <VersionCompare documentId={documentId} name={describe(detail.info)} text={detail.text} onClose={() => setComparing(false)} />
+        )}
         <article className="flex flex-col gap-4 font-serif text-base leading-7 text-ink">
           {detail.text
             .split(/\n\s*\n/)

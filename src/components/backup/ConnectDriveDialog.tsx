@@ -3,10 +3,10 @@ import { Check, ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { errorMessage } from "@/components/settings/actions";
-import { Button, Dialog, Field, Input, Textarea } from "@/components/ui";
+import { Button, Dialog, Field, Input, Select, Textarea } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { DriveStatus } from "@/lib/types";
-import { getDrive, type DriveCheck } from "./drive";
+import { AUTO_BACKUP_HOURS, type AutoBackupHours, type DriveStatus } from "@/lib/types";
+import { firstAutoHours, setAutoBackup, type DriveCheck } from "./drive";
 import { SharingNote } from "./SharingNote";
 
 const STEPS = ["Choose the folder", "Add the script", "Connect"];
@@ -16,23 +16,49 @@ const save = (body: { folder: string; scriptUrl?: string }) =>
   // api() has no PUT in its list of methods, but passes on whatever it is given.
   api<DriveStatus & { check?: DriveCheck }>("/api/drive", { method: "PUT", body });
 
+/** "account" starts empty, for another Google account. "script" starts at the second step, to deploy the script again. */
+export type SetupMode = "connect" | "change" | "account" | "script";
+
+export interface Setup {
+  /** the dialog's key: a new one starts it over */
+  key: number;
+  mode: SetupMode;
+  open: boolean;
+  /** what the dialog holds belongs to a connection that was replaced or removed */
+  stale: boolean;
+}
+
+/** Closing halfway and coming back keeps what was typed. Anything else starts over, with nothing of the old account. */
+export const openSetup = (now: Setup, mode: SetupMode): Setup => ({
+  key: now.stale || now.mode !== mode ? now.key + 1 : now.key,
+  mode,
+  open: true,
+  stale: false,
+});
+
 /**
  * Sets up the writer's own script in three steps. Keep it mounted while closed: that is what keeps the typed text and
- * the step. The script holds a password, so it is only ever in memory. `onConnected` comes after the writer has seen
- * who can open the folder, and the parent then closes the dialog.
+ * the step. The script holds a password, so it is only ever in memory. `status` is what was set up before, read once.
+ * `onConnected` comes after the writer has seen who can open the folder, and the parent then closes the dialog.
  */
 export function ConnectDriveDialog({
   open,
+  mode = "connect",
+  status: before,
   onClose,
   onConnected,
 }: {
   open: boolean;
+  mode?: SetupMode;
+  status: DriveStatus | null;
   onClose: () => void;
-  onConnected: (status: DriveStatus) => void;
+  onConnected: (status: DriveStatus, check: DriveCheck) => void;
 }) {
-  const [step, setStep] = useState(0);
-  const [folder, setFolder] = useState("");
-  const [address, setAddress] = useState("");
+  const known = mode === "account" ? null : before;
+  const [step, setStep] = useState(mode === "script" ? 1 : 0);
+  const [folder, setFolder] = useState(known ? `https://drive.google.com/drive/folders/${known.folderId}` : "");
+  const [address, setAddress] = useState(known?.scriptUrl ?? "");
+  const [autoHours, setAutoHours] = useState<AutoBackupHours | null>(24);
   const [script, setScript] = useState<string | null>(null);
   const [copied, setCopied] = useState<"no" | "yes" | "by hand">("no");
   const [connected, setConnected] = useState<{ status: DriveStatus; check: DriveCheck } | null>(null);
@@ -41,23 +67,6 @@ export function ConnectDriveDialog({
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
   const field = useRef<HTMLInputElement>(null);
-
-  // Fills in what was set up before, unless the writer has typed something already.
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    getDrive().then(
-      (status) => {
-        if (!current || !status) return;
-        setFolder((typed) => typed || `https://drive.google.com/drive/folders/${status.folderId}`);
-        setAddress((typed) => typed || (status.scriptUrl ?? ""));
-      },
-      () => {}, // The steps work without it.
-    );
-    return () => {
-      current = false;
-    };
-  }, [open]);
 
   // The button that was pressed is gone after a step, so focus goes to the new step's heading.
   useEffect(() => {
@@ -110,6 +119,7 @@ export function ConnectDriveDialog({
         const { check, ...status } = await save({ folder, scriptUrl: address });
         if (!check) throw new Error("The script did not answer. Try again.");
         moved.current = true;
+        setAutoHours(firstAutoHours(before, status));
         setConnected({ status, check });
       }, "Could not reach the script. Try again.");
     }
@@ -122,6 +132,8 @@ export function ConnectDriveDialog({
 
   const copyScript = () =>
     attempt(async () => {
+      // The script is made for the folder that was stored last, which can be one from a change that was never finished.
+      if (!script) await save({ folder });
       // Asked for once only: each new one has a new password, and the one copied before would stop working.
       const text = script ?? (await api<{ script: string }>("/api/drive/script")).script;
       setScript(text);
@@ -132,26 +144,61 @@ export function ConnectDriveDialog({
       setCopied(worked ? "yes" : "by hand");
     }, "Could not make the script. Try again.");
 
+  const finish = (now: { status: DriveStatus; check: DriveCheck }) =>
+    attempt(async () => {
+      const status = autoHours === now.status.autoHours ? now.status : await setAutoBackup(autoHours);
+      onConnected(status, now.check);
+    }, "Could not save that. Try again.");
+
   function close() {
-    if (connected) {
-      setConnected(null);
-      setStep(0);
-      forgetScript();
-    }
+    // Also comes after the parent has closed it.
+    if (!open) return;
     setError(null);
-    onClose();
+    if (connected) onConnected(connected.status, connected.check);
+    else onClose();
   }
+
+  const again = (
+    <More title="I already have this script" open={mode === "script"}>
+      <p>
+        Open it at{" "}
+        <a href="https://script.google.com" target="_blank" rel="noopener noreferrer" className="inline-flex items-center underline underline-offset-2 touch:min-h-11">
+          script.google.com
+          <span className="sr-only"> (new tab)</span>
+        </a>
+        , paste the new one over it and save. Then press <b>Deploy</b>, <b>Manage deployments</b>, the pencil, choose{" "}
+        <b>New version</b> and press <b>Deploy</b>. Allow everything Google asks for. The address stays the same.
+      </p>
+      <p>
+        If saving is still not allowed, choose <b>allowAccess</b> in the list next to <b>Debug</b>, press <b>Run</b> and
+        allow everything.
+      </p>
+      <p>Each script Longhand makes has a new password, so one you copied on an earlier visit stops working.</p>
+    </More>
+  );
 
   return (
     <Dialog
       open={open}
       onClose={close}
-      title="Connect Google Drive"
+      title={mode === "account" ? "Use another Google account" : "Connect Google Drive"}
       footer={
         connected ? (
-          <Button onClick={() => onConnected(connected.status)}>Done</Button>
+          <>
+            {error && (
+              <Button variant="quiet" onClick={close}>
+                Close
+              </Button>
+            )}
+            <Button busy={busy} onClick={() => void finish(connected)}>
+              Done
+            </Button>
+          </>
         ) : (
           <>
+            <Button variant="quiet" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
             {step > 0 && (
               <Button variant="quiet" disabled={busy} onClick={() => go(step - 1)}>
                 Back
@@ -170,8 +217,11 @@ export function ConnectDriveDialog({
             <Check aria-hidden="true" size={16} strokeWidth={2} className="shrink-0 text-green" />
             <span className="min-w-0 break-words">Connected to “{connected.check.folder}”</span>
           </h3>
-          <p className="text-ink-soft">Longhand can now save copies in this folder.</p>
+          <p className="break-words text-ink-soft">
+            Longhand can now save copies in this folder{connected.check.account && ` of ${connected.check.account}`}.
+          </p>
           <SharingNote sharing={connected.check.sharing} />
+          <AutoBackupSelect value={autoHours} onChange={setAutoHours} error={error ?? undefined} />
         </div>
       ) : (
         <form id={FORM} onSubmit={submit} noValidate className="grid gap-4 text-sm">
@@ -184,6 +234,18 @@ export function ConnectDriveDialog({
             </h3>
           </div>
 
+          {step === 0 && mode === "account" && (
+            <div className="grid gap-2">
+              <ol className="grid list-decimal gap-2 pl-5">
+                <li>In another tab, sign in to Google with the other account.</li>
+                <li>Make a folder there for your backups.</li>
+                <li>Paste the link to that folder below. The next step makes a new script, because each account needs its own.</li>
+              </ol>
+              <p className="text-ink-soft">
+                Your present connection keeps working until the new one does. The files you have saved stay where they are.
+              </p>
+            </div>
+          )}
           {step === 0 && (
             <Field
               label="Link to the folder"
@@ -238,20 +300,36 @@ export function ConnectDriveDialog({
                   {error}
                 </p>
               )}
+              {mode === "script" && again}
+              <p className="font-medium">{mode === "script" ? "To make a new script instead" : "In the new tab"}</p>
               <ol className="grid list-decimal gap-2 pl-5">
-                <li>In the new tab, delete what is there, paste the script and save it.</li>
+                <li>Check at the top right that this is the account with your folder.</li>
+                <li>Delete the few lines of code that are there.</li>
+                <li>Paste the script you copied here.</li>
+                <li>Press the disk above the code to save it.</li>
                 <li>
-                  Next to <b>Services</b>, press +, choose <b>Drive API</b>, then press <b>Add</b>.
+                  On the left, press the + next to <b>Services</b>.
                 </li>
                 <li>
-                  Press <b>Deploy</b>, then <b>New deployment</b>. Next to “Select type”, press the gear and choose <b>Web app</b>.
+                  Choose <b>Drive API</b> and press <b>Add</b>.
                 </li>
                 <li>
-                  Set “Execute as” to <b>Me</b> and “Who has access” to <b>Anyone</b>. Press <b>Deploy</b>.
+                  At the top right, press <b>Deploy</b>, then <b>New deployment</b>.
                 </li>
-                <li>Approve the access Google asks for.</li>
                 <li>
-                  Copy the <b>Web app</b> URL it shows. You need it in the next step.
+                  Press the gear next to <b>Select type</b> and choose <b>Web app</b>.
+                </li>
+                <li>
+                  Under <b>Execute as</b>, choose <b>Me</b>.
+                </li>
+                <li>
+                  Under <b>Who has access</b>, choose <b>Anyone</b>.
+                </li>
+                <li>
+                  Press <b>Deploy</b>, and allow everything Google asks for. If it shows boxes, tick them all.
+                </li>
+                <li>
+                  Copy the URL under <b>Web app</b>. You need it in the next step.
                 </li>
               </ol>
               <More title="Google shows a warning. Is that right?">
@@ -266,13 +344,7 @@ export function ConnectDriveDialog({
                 </p>
                 <p>“Anyone” means that Longhand can reach the script without signing in. Without the password inside the script, it does nothing.</p>
               </More>
-              <More title="I already have this script">
-                <p>
-                  Paste the new one over it and save. Then press <b>Deploy</b>, <b>Manage deployments</b>, the pencil, choose{" "}
-                  <b>New version</b> and press <b>Deploy</b>. The address stays the same.
-                </p>
-                <p>Each script Longhand makes has a new password, so one you copied on an earlier visit stops working.</p>
-              </More>
+              {mode !== "script" && again}
             </>
           )}
 
@@ -298,9 +370,43 @@ export function ConnectDriveDialog({
   );
 }
 
-function More({ title, children }: { title: string; children: ReactNode }) {
+const AUTO_LABEL: Record<AutoBackupHours, string> = {
+  6: "Every 6 hours", 12: "Every 12 hours", 24: "Once a day", 168: "Once a week",
+};
+
+export function AutoBackupSelect({
+  value,
+  onChange,
+  error,
+}: {
+  value: AutoBackupHours | null;
+  onChange: (value: AutoBackupHours | null) => void;
+  error?: string;
+}) {
   return (
-    <details>
+    <Field
+      label="Automatic backup"
+      hint="Runs while Longhand is running on your computer, catches up afterwards, and skips a backup when nothing has changed. Longhand never deletes old copies. You can do that in Google Drive."
+      error={error}
+    >
+      <Select
+        value={value ?? ""}
+        onChange={(event) => onChange(AUTO_BACKUP_HOURS.find((hours) => String(hours) === event.target.value) ?? null)}
+      >
+        <option value="">Off</option>
+        {AUTO_BACKUP_HOURS.map((hours) => (
+          <option key={hours} value={hours}>
+            {AUTO_LABEL[hours]}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+}
+
+function More({ title, open, children }: { title: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details open={open}>
       <summary className="cursor-pointer py-1 font-medium max-md:py-3 pointer-coarse:py-3">{title}</summary>
       <div className="grid gap-2 pb-1 text-ink-soft">{children}</div>
     </details>

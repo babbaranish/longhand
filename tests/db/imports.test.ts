@@ -21,8 +21,8 @@ import {
   cancelImport, confirmImport, importManuscript, previewImport, receivePart, startImport, startImportFromFile,
 } from "@/server/services/imports";
 import { countWords } from "@/lib/words";
-import type { ImportMode } from "@/lib/types";
-import { docOf, json, pack, paragraph, save, smallBook, unpack } from "../portable/pack";
+import { DEFAULT_PREFERENCES, type ImportMode, type Preferences } from "@/lib/types";
+import { docOf, json, pack, paragraph, save, smallBook, storedState, unpack } from "../portable/pack";
 
 /** What a test makes happen in the middle of an import. */
 const during = vi.hoisted(() => ({ rm: null as ((path: string) => void) | null, image: null as (() => Promise<void>) | null }));
@@ -166,7 +166,9 @@ describe.skipIf(!url)("Longhand files", () => {
     }
     const named = (value: unknown) =>
       JSON.parse(JSON.stringify(value ?? null).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => hashes.get(id) ?? titles.get(id) ?? id));
-    const textOf = (state: Uint8Array) => named({ json: toJSON(state), comments: readText(state, () => true).comments });
+    /** A blank paragraph can be stored with an empty list of words or without one. */
+    const words = (state: Uint8Array) => JSON.parse(JSON.stringify(toJSON(state)), (key, value) => (key === "content" && value.length === 0 ? undefined : value));
+    const textOf = (state: Uint8Array) => named({ json: words(state), comments: readText(state, () => true).comments });
     const drafts = await db()
       .select({ draft: documents })
       .from(documents)
@@ -405,7 +407,7 @@ describe.skipIf(!url)("Longhand files", () => {
     });
   });
 
-  it("carries the whole library, and never accounts or imported preferences", async () => {
+  it("carries the whole library, and never accounts or settings nobody asked for", async () => {
     const [from, to] = [await writer(), await writer()];
     const bookId = await richBook(from);
     const [deleted] = await db().insert(projects).values({ userId: from, title: "Old try", deletedAt: new Date() }).returning();
@@ -424,11 +426,13 @@ describe.skipIf(!url)("Longhand files", () => {
     const books = [{ sourceId: bookId, mode: "skip" as const }, { sourceId: deleted.id, mode: "copy" as const }];
     const id = await upload(to, zip);
     const preview = await previewImport(to, id);
-    expect(preview.books.map((book) => book.title)).toEqual(["The Long Road", "Old try (deleted)"]);
-    expect(preview.looseEntries).toBe(1);
+    expect(preview.books.map((book) => book.title)).toEqual(["The Long Road", "Old try"]);
+    expect(preview.books.map((book) => book.deleted)).toEqual([false, true]);
+    expect(preview).toMatchObject({ looseEntries: 1, looseGoals: 1, dictionaryWords: 0, settings: true, firstUse: true });
     const { projectIds } = await confirmImport(to, id, { books, looseEntries: true });
     expect(projectIds).toHaveLength(1);
-    expect((await projectOf(projectIds[0])).deletedAt).not.toBeNull();
+    // Whoever chooses a deleted book wants it back.
+    expect(await projectOf(projectIds[0])).toMatchObject({ title: "Old try", deletedAt: null });
     const [loose] = await db().select().from(entries).where(eq(entries.userId, to));
     expect(loose).toMatchObject({ title: "Nobody's", projectId: null });
     expect(loose.data.portraitAssetId).not.toBe(face);
@@ -436,9 +440,291 @@ describe.skipIf(!url)("Longhand files", () => {
     expect(await db().$count(goals, eq(goals.userId, to))).toBe(1);
     expect(await db().$count(preferences, eq(preferences.userId, to))).toBe(0);
 
-    // The same file again: the goal for every book is not doubled.
-    await confirmImport(to, await upload(to, zip), { books: [], looseEntries: true });
+    // The same file again: neither the goal for every book nor the character is doubled.
+    const again = await upload(to, zip);
+    expect(await previewImport(to, again)).toMatchObject({ looseEntries: 0, looseGoals: 0, firstUse: false });
+    expect(await confirmImport(to, again, { books: [], looseEntries: true })).toMatchObject({ projectIds: [], looseEntries: 0, looseGoals: 0 });
     expect(await db().$count(goals, eq(goals.userId, to))).toBe(1);
+    expect(await db().$count(entries, eq(entries.userId, to))).toBe(1);
+  });
+
+  it("adds a loose note again only when it differs or the one here is in Deleted", async () => {
+    const [me, stranger] = [await writer(), await writer()];
+    const note = { kind: "note" as const, title: "Tides", body: "High at six", tags: ["sea"], data: { category: "Research", role: "Almanac" } };
+    await db().insert(entries).values([{ userId: me, ...note }, { userId: stranger, ...note }]);
+    const { zip } = await backup(me, null);
+    const again = async () => (await confirmImport(me, await upload(me, zip), { books: [], looseEntries: true })).looseEntries;
+    expect(await again()).toBe(0);
+    await db().update(entries).set({ body: "High at seven" }).where(eq(entries.userId, me));
+    expect(await again()).toBe(1);
+    expect(await again()).toBe(0);
+    await db().update(entries).set({ deletedAt: new Date() }).where(eq(entries.userId, me));
+    expect(await again()).toBe(1);
+    expect(await db().$count(entries, eq(entries.userId, me))).toBe(3);
+
+    // A portrait that was taken away is the same as none.
+    await db().insert(entries).values({ userId: me, kind: "character", title: "Faceless", data: { age: "9", portraitAssetId: null } as never });
+    const faceless = await backup(me, null);
+    expect((await previewImport(me, await upload(me, faceless.zip))).looseEntries).toBe(0);
+
+    // The same words with another picture are another character.
+    const [first, second] = [await picture(me, "#246"), await picture(me, "#642")];
+    const face = (portraitAssetId: string) => ({ userId: me, kind: "character" as const, title: "Ana", data: { portraitAssetId } });
+    await db().insert(entries).values([face(first), face(second)]);
+    const faces = await backup(me, null);
+    await db().delete(entries).where(and(eq(entries.userId, me), eq(entries.title, "Ana")));
+    await db().insert(entries).values(face(first));
+    expect((await confirmImport(me, await upload(me, faces.zip), { books: [], looseEntries: true })).looseEntries).toBe(1);
+  });
+
+  describe("the same as now", () => {
+    const sameIn = async (me: string, zip: Uint8Array) => (await previewImport(me, await upload(me, zip))).books[0].existing!.same;
+
+    it("holds for the book itself and for one that came from the file", async () => {
+      const [me, other] = [await writer(), await writer()];
+      const bookId = await richBook(me);
+      const { zip } = await backup(me, bookId);
+      const book = (await previewImport(me, await upload(me, zip))).books[0];
+      expect(book.existing).toMatchObject({ id: bookId, same: true });
+      expect(book.also).toEqual({ drafts: 1, versions: 2, characters: 1, notes: 0, pictures: 4 });
+      await add(other, zip, bookId);
+      expect(await sameIn(other, zip)).toBe(true);
+      // Opening a book, or saving a version of it, changes nothing in it.
+      await db().update(projects).set({ lastOpenedAt: new Date(), updatedAt: new Date() }).where(eq(projects.id, bookId));
+      await db().insert(documentVersions).values({ documentId: (await firstOf(bookId)).id, kind: "auto", state: emptyState(), wordCount: 0 });
+      const [blank] = await db().select({ id: nodes.id }).from(nodes).where(and(eq(nodes.projectId, bookId), eq(nodes.title, "Blank")));
+      for (const content of [docOf(), docOf({ type: "paragraph" })]) {
+        await db().update(documents).set({ state: storedState(content) }).where(eq(documents.id, blank.id));
+        expect(await sameIn(me, zip)).toBe(true);
+      }
+    });
+
+    const firstOf = async (projectId: string) =>
+      (
+        await db()
+          .select({ id: nodes.id, title: nodes.title })
+          .from(nodes)
+          .where(and(eq(nodes.projectId, projectId), eq(nodes.title, "One")))
+      )[0];
+    const setText = async (projectId: string, state: Uint8Array) => db().update(documents).set({ state }).where(eq(documents.id, (await firstOf(projectId)).id));
+    const stateOf = async (projectId: string) => (await db().select().from(documents).where(eq(documents.id, (await firstOf(projectId)).id)))[0].state;
+
+    it.each<[string, (projectId: string, me: string) => Promise<unknown>]>([
+      ["a word", (id) => setText(id, text(docOf(paragraph("Other words"))).state)],
+      ["only the look of a word", async (id) => setText(id, storedState(JSON.parse(JSON.stringify(toJSON(await stateOf(id))).replace('"bold"', '"italic"'))))],
+      ["a picture", async (id, me) => {
+        const other = await picture(me, "#abc");
+        const { content, comments } = readText(await stateOf(id), () => true);
+        await setText(id, storedState(JSON.parse(JSON.stringify(content).replace(/"assetId":"[^"]+"/, `"assetId":"${other}"`)), comments));
+      }],
+      ["a chapter's name", async (id) => db().update(nodes).set({ title: "Uno" }).where(eq(nodes.id, (await firstOf(id)).id))],
+      ["a deleted chapter", async (id) => db().update(nodes).set({ deletedAt: new Date() }).where(and(eq(nodes.projectId, id), eq(nodes.title, "Blank")))],
+      ["the synopsis", (id) => db().update(projects).set({ synopsis: "Another" }).where(eq(projects.id, id))],
+      ["a character", (id) => db().update(entries).set({ body: "Tall" }).where(and(eq(entries.projectId, id), eq(entries.title, "Mira")))],
+      ["a goal", (id) => db().delete(goals).where(and(eq(goals.projectId, id), eq(goals.kind, "daily")))],
+      ["a text that cannot be read", (id) => setText(id, new Uint8Array([1, 2, 3]))],
+    ])("does not hold after a change to %s, also when the date did not move", async (_, change) => {
+      const me = await writer();
+      const bookId = await richBook(me);
+      const { zip } = await backup(me, bookId);
+      await change(bookId, me);
+      expect(await sameIn(me, zip)).toBe(false);
+    });
+  });
+
+  it("replaces only the book that was shown", async () => {
+    const [me, stranger] = [await writer(), await writer()];
+    const bookId = await richBook(me);
+    const { zip } = await backup(me, bookId);
+    const sibling = await add(me, zip, bookId);
+    const theirs = await add(stranger, zip, bookId);
+    const id = await upload(me, zip);
+    const replace = (existingId: string) => confirmImport(me, id, { books: [{ sourceId: bookId, mode: "replace", existingId }], looseEntries: false });
+    expect((await previewImport(me, id)).books[0].existing!.id).toBe(bookId);
+    // Deleted in another tab, so by now the copy would be the match.
+    await db().update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, bookId));
+    for (const shown of [bookId, theirs, randomUUID()]) await expect(replace(shown)).rejects.toMatchObject({ code: "conflict" });
+    expect(await db().$count(projects, eq(projects.userId, me))).toBe(2);
+    expect((await projectOf(sibling)).deletedAt).toBeNull();
+    expect((await projectOf(theirs)).deletedAt).toBeNull();
+
+    // The upload is still there for a new look.
+    expect((await previewImport(me, id)).books[0].existing!.id).toBe(sibling);
+    await replace(sibling);
+    expect((await projectOf(sibling)).deletedAt).not.toBeNull();
+  });
+
+  it("keeps titles that two books in the file share, and tells copies apart all the same", async () => {
+    const [from, me] = [await writer(), await writer()];
+    const ids = (await db().insert(projects).values(["Untitled", "Untitled"].map((title) => ({ userId: from, title }))).returning()).map((book) => book.id);
+    const { zip } = await backup(from, null);
+    const all = (mode: ImportMode) => ({ books: ids.map((sourceId) => ({ sourceId, mode })), looseEntries: false });
+    const titles = async (mode: ImportMode) => (await confirmImport(me, await upload(me, zip), all(mode))).books.map((book) => book.title);
+    expect(await titles("copy")).toEqual(["Untitled", "Untitled"]);
+    expect((await previewImport(me, await upload(me, zip))).books.map((book) => book.existing!.same)).toEqual([true, true]);
+    expect(await titles("replace")).toEqual(["Untitled", "Untitled"]);
+    expect(await titles("copy")).toEqual(["Untitled (imported)", "Untitled (imported 2)"]);
+
+    // The copy that is made now and the one in the file do not end up with one title.
+    const bookId = await richBook(me);
+    const copyId = await add(me, (await backup(me, bookId)).zip, bookId);
+    const both = await upload(me, (await backup(me, null)).zip);
+    await db().update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, copyId));
+    const made = await confirmImport(me, both, { books: [bookId, copyId].map((sourceId) => ({ sourceId, mode: "copy" })), looseEntries: false });
+    expect(made.books.map((book) => book.title)).toEqual(["The Long Road (imported)", "The Long Road (imported 2)"]);
+  });
+
+  it("gives every copy a title of its own", async () => {
+    const me = await writer();
+    const long = "x".repeat(300);
+    const bookId = await richBook(me);
+    const { zip } = await backup(me, bookId);
+    for (const title of ["The Long Road (imported)", "The Long Road (imported 2)", "The Long Road (imported 3)"]) {
+      expect((await projectOf(await add(me, zip, bookId))).title).toBe(title);
+    }
+    // A copy of a copy counts on, instead of saying it twice.
+    const [copy] = await db().select().from(projects).where(and(eq(projects.userId, me), eq(projects.title, "The Long Road (imported)")));
+    expect((await projectOf(await add(me, (await backup(me, copy.id)).zip, copy.id))).title).toBe("The Long Road (imported 4)");
+    await db().update(projects).set({ title: long }).where(eq(projects.id, bookId));
+    const { title } = await projectOf(await add(me, (await backup(me, bookId)).zip, bookId));
+    expect(title).toBe(`${"x".repeat(289)} (imported)`);
+  });
+
+  it("puts a book and its copy back in the place of the right ones on another computer", async () => {
+    const [from, me] = [await writer(), await writer()];
+    const bookId = await richBook(from);
+    const copyId = await add(from, (await backup(from, bookId)).zip, bookId);
+    const { zip } = await backup(from, null);
+    const choose = (mode: ImportMode) => ({ books: [{ sourceId: bookId, mode }, { sourceId: copyId, mode }], looseEntries: false });
+    const first = await confirmImport(me, await upload(me, zip), choose("copy"));
+    expect(first.books.map((book) => book.title)).toEqual(["The Long Road", "The Long Road (imported)"]);
+    const id = await upload(me, zip);
+    const shown = new Map((await previewImport(me, id)).books.map((book) => [book.sourceId, book.existing]));
+    expect([shown.get(bookId), shown.get(copyId)]).toMatchObject(first.projectIds.map((one) => ({ id: one, same: true })));
+    const second = await confirmImport(me, id, choose("replace"));
+    expect(second.books.map((book) => book.title)).toEqual(["The Long Road", "The Long Road (imported)"]);
+    const live = (await db().select().from(projects).where(eq(projects.userId, me))).filter((project) => !project.deletedAt);
+    expect(live.map((project) => project.id).sort()).toEqual([...second.projectIds].sort());
+    expect((await daysOf(second.projectIds[0])).map((row) => row.added)).toEqual([120, 30]);
+
+    // Also when neither title tells them apart any more.
+    await db().update(projects).set({ title: "Renamed" }).where(inArray(projects.id, second.projectIds));
+    const third = await confirmImport(me, await upload(me, zip), choose("replace"));
+    const after = (await db().select().from(projects).where(eq(projects.userId, me))).filter((project) => !project.deletedAt);
+    expect(after.map((project) => project.id).sort()).toEqual([...third.projectIds].sort());
+  });
+
+  it("adds the days that the replaced book never had", async () => {
+    const [from, me] = [await writer(), await writer()];
+    const bookId = await richBook(from);
+    const january = (await backup(from, bookId)).zip;
+    await db().insert(writingDays).values([
+      { userId: from, projectId: bookId, day: "2026-11-05", wordsAdded: 50 },
+      { userId: from, projectId: bookId, day: "2026-11-06", wordsAdded: 60 },
+      { userId: from, projectId: bookId, day: "2026-11-07", wordsAdded: 70 },
+    ]);
+    const december = (await backup(from, bookId)).zip;
+
+    const first = await add(me, january, bookId);
+    const copy = await add(me, january, bookId);
+    await db().insert(writingDays).values([
+      { userId: me, projectId: first, day: "2026-11-07", wordsAdded: 7 },
+      { userId: me, projectId: first, day: "2026-11-08", wordsAdded: 8 },
+      { userId: me, projectId: copy, day: "2026-11-06", wordsAdded: 6 },
+    ]);
+    // A copy beside them brings no days.
+    expect(await daysOf(await add(me, december, bookId))).toEqual([]);
+    const next = await add(me, december, bookId, "replace");
+    expect((await projectOf(first)).deletedAt).not.toBeNull();
+    // The 6th is counted by the copy, and what was written here on the 7th stays.
+    expect((await daysOf(next)).map((row) => [row.day.slice(-2), row.added])).toEqual([["01", 120], ["02", 30], ["05", 50], ["07", 7], ["08", 8]]);
+    expect((await daysOf(copy)).map((row) => row.added)).toEqual([6]);
+  });
+
+  it("brings the word history along when the book here is in Deleted", async () => {
+    const [me, stranger] = [await writer(), await writer()];
+    const bookId = await richBook(me);
+    const { zip } = await backup(me, bookId);
+    await add(stranger, zip, bookId);
+    await db().insert(writingDays).values({ userId: me, projectId: bookId, day: "2026-11-03", wordsAdded: 7 });
+    const second = await add(me, zip, bookId, "replace");
+    await db().update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, second));
+    // The days are in one deleted copy, and the other one was written in on a day that both have.
+    await db().insert(writingDays).values({ userId: me, projectId: bookId, day: "2026-11-02", wordsAdded: 5, wordsRemoved: 1 });
+    const third = await add(me, zip, bookId);
+    expect(await daysOf(third)).toEqual([
+      { day: "2026-11-01", added: 120, removed: 10 }, { day: "2026-11-02", added: 35, removed: 1 }, { day: "2026-11-03", added: 7, removed: 0 },
+    ]);
+    expect([await daysOf(bookId), await daysOf(second)]).toEqual([[], []]);
+    expect(await db().$count(writingDays, eq(writingDays.userId, stranger))).toBe(2);
+
+    // Nobody counts them any more: they come from the file.
+    await db().delete(writingDays).where(eq(writingDays.userId, me));
+    await db().update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, third));
+    expect((await daysOf(await add(me, zip, bookId))).map((row) => row.added)).toEqual([120, 30]);
+  });
+
+  it("says which books came back and which are archived", async () => {
+    const [from, me] = [await writer(), await writer()];
+    const [one] = await db().insert(projects).values({ userId: from, title: "One" }).returning();
+    const [two] = await db().insert(projects).values({ userId: from, title: "Two", archivedAt: new Date() }).returning();
+    const { zip } = await backup(from, null);
+    const result = await confirmImport(me, await upload(me, zip), { books: [one, two].map(({ id }) => ({ sourceId: id, mode: "copy" })), looseEntries: true });
+    expect(result.books).toEqual([
+      { id: result.projectIds[0], title: "One", archived: false }, { id: result.projectIds[1], title: "Two", archived: true },
+    ]);
+    expect(result).toMatchObject({ looseEntries: 0, looseGoals: 0, dictionaryWords: 0, settings: false, theme: null });
+  });
+
+  describe("settings in a file", () => {
+    const send = async (me: string, saved: Record<string, unknown>, settings?: boolean) => {
+      const id = await upload(me, pack({ "library.json": { entries: [], goals: [], preferences: saved } }));
+      const preview = await previewImport(me, id);
+      return { preview, result: await confirmImport(me, id, { books: [], looseEntries: false, ...(settings !== undefined && { settings }) }) };
+    };
+    const savedOf = async (me: string) => (await db().select().from(preferences).where(eq(preferences.userId, me)))[0]?.data;
+    const here: Partial<Preferences> = { theme: "light", fontSize: 20, dictionary: ["Mira", "quay"], shortcuts: { search: "Mod-j" } as Preferences["shortcuts"] };
+
+    it("only adds the missing dictionary words when nobody asked for more", async () => {
+      const me = await writer();
+      await db().insert(preferences).values({ userId: me, data: here });
+      const { preview, result } = await send(me, { theme: "dark", dictionary: ["quay", "Ana", "Ana"] });
+      expect(preview).toMatchObject({ dictionaryWords: 1, settings: true });
+      expect(result).toMatchObject({ dictionaryWords: 1, settings: false, theme: null });
+      expect(await savedOf(me)).toEqual({ ...here, dictionary: ["Mira", "quay", "Ana"] });
+    });
+
+    it("brings the good ones back when asked, and leaves out what Settings would refuse", async () => {
+      const me = await writer();
+      await db().insert(preferences).values({ userId: me, data: here });
+      const shortcuts = { ...DEFAULT_PREFERENCES.shortcuts, focusMode: "Mod-k" };
+      const { result } = await send(
+        me,
+        { theme: "dark", fontSize: 900, dailyGoal: 750, dictionary: ["x".repeat(101)], shortcuts, unknown: 1, toolbar: "bold" },
+        true,
+      );
+      expect(result).toMatchObject({ settings: true, theme: "dark", dictionaryWords: 0 });
+      expect(await savedOf(me)).toEqual({ ...here, theme: "dark", dailyGoal: 750, shortcuts });
+    });
+
+    it("takes each good shortcut on its own, as from a version that had fewer", async () => {
+      const me = await writer();
+      await db().insert(preferences).values({ userId: me, data: here });
+      const { preview, result } = await send(me, { shortcuts: { focusMode: "Mod-k", newChapter: "", saveVersion: 7, unknown: "Mod-u" } }, true);
+      expect([preview.settings, result.settings]).toEqual([true, true]);
+      expect((await savedOf(me)).shortcuts).toEqual({ search: "Mod-j", focusMode: "Mod-k" });
+      expect((await send(me, { shortcuts: { newChapter: "", unknown: "Mod-u" } })).preview.settings).toBe(false);
+      expect((await send(me, { shortcuts: "Mod-k" })).preview.settings).toBe(false);
+    });
+
+    it("keeps the dictionary to the size that Settings can save", async () => {
+      const me = await writer();
+      const words = (from: string, count: number) => Array.from({ length: count }, (_, i) => `${from}${i}`);
+      await db().insert(preferences).values({ userId: me, data: { dictionary: words("a", 9_990) } });
+      expect((await send(me, { dictionary: words("b", 10_000) })).result.dictionaryWords).toBe(10);
+      expect((await savedOf(me)).dictionary).toHaveLength(10_000);
+      expect((await send(me, { dictionary: words("b", 10_000) })).result.dictionaryWords).toBe(0);
+    });
   });
 
   it("spreads a long history over several entries", { timeout: 60_000 }, async () => {

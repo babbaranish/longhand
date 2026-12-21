@@ -45,4 +45,13 @@ export function PrimaryDialog({ draft, primary, onClose, onConfirm }: {
   );
 }
 
+/** What the marks of a comparison mean, drawn as they are in the text. */
+export const Legend = ({ left, right }: { left: string; right: string }) => (
+  <ul aria-label="What the marks mean" className="flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-ink-soft short:hidden">
+    <li><span className="compare-words compare-removed text-ink">Struck through</span>{` only in ${left}`}</li>
+    <li><span className="compare-words compare-added text-ink">Underlined</span>{` only in ${right}`}</li>
+    <li><span aria-hidden="true" className="mr-1.5 inline-block h-3 border-l-2 border-line-strong align-[-0.15em]" />Line in the margin: a changed paragraph</li>
+  </ul>
+);
+
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Try again.");

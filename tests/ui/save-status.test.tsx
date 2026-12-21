@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ago, SaveStatus } from "@/components/ui/SaveStatus";
+import { ago, isKept, SaveStatus } from "@/components/ui/SaveStatus";
 import { IDLE, type SaveInfo } from "@/lib/save-info";
 
 const render = (info: Partial<SaveInfo>) => renderToStaticMarkup(<SaveStatus info={{ ...IDLE, ...info }} />);
@@ -13,6 +13,18 @@ describe("SaveStatus", () => {
     expect(spoken(render({ phase: "saved" }))).toBe("");
     expect(spoken(render({ phase: "saved", manual: true }))).toBe("Saved manually");
     expect(spoken(render({ phase: "failed", error: "No connection." }))).toBe("Save failed. No connection.");
+  });
+
+  it("is calm about a draft that waits in this browser for the server, and about nothing else", () => {
+    const waiting = { ...IDLE, phase: "failed", error: "Longhand can't reach the server. Your words are kept in this browser and will be sent when the connection is back." } as const;
+    expect(isKept(waiting)).toBe(true);
+    expect(isKept({ ...waiting, phase: "saved" })).toBe(false);
+    expect(isKept({ ...waiting, error: "Your latest changes are only in this tab, so keep it open. Longhand can't reach the server. Your text will be sent when the connection is back." })).toBe(false);
+    const html = renderToStaticMarkup(<SaveStatus info={waiting} kept />);
+    expect(html).toContain("Offline, kept in this browser");
+    expect(html).not.toContain("Save failed");
+    expect(html).not.toContain("text-danger");
+    expect(render(waiting)).toContain("text-danger");
   });
 
   it("offers to retry only after a failure", () => {

@@ -69,7 +69,7 @@ export async function restoreVersion(userId: string, versionId: string, day: str
     const current = await lockDocument(tx, userId, documentId);
     await snapshot(tx, { documentId, kind: "before_restore" });
     const state = replaceContent(current.state, version.state);
-    await writeState(tx, { userId, documentId, state, day });
+    await writeState(tx, { userId, documentId, state, day, restored: true });
   });
 }
 
@@ -113,7 +113,7 @@ export async function keepLateWords(
 /** Keeps a copy of a draft's text as it is stored now. The caller has checked ownership. */
 export async function snapshot(
   tx: Tx,
-  args: { documentId: string; kind: VersionKind; name?: string | null },
+  args: { documentId: string; kind: VersionKind; name?: string | null; createdAt?: Date },
 ): Promise<void> {
   const [row] = await tx.select().from(documents).where(eq(documents.id, args.documentId));
   if (!row) return;
@@ -123,5 +123,6 @@ export async function snapshot(
     name: args.name ?? null,
     state: row.state,
     wordCount: countWords(row.plainText),
+    createdAt: args.createdAt,
   });
 }

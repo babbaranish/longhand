@@ -67,3 +67,11 @@ export function newChapterParent(tree: TreeNode[], activeId: string | null): str
   const last = childrenOf(tree, null, "body").at(-1);
   return last && holdsChapters(last.kind) ? last.id : null;
 }
+
+/** Below the open chapter, or the one the open scene is in. Without one, last in the place above. */
+export function newChapterPlace(tree: TreeNode[], activeId: string | null): { parentId: string | null; index?: number } {
+  let node = tree.find(({ id }) => id === activeId);
+  while (node && node.kind !== "chapter") node = tree.find(({ id }) => id === node!.parentId);
+  if (node?.section !== "body") return { parentId: newChapterParent(tree, activeId) };
+  return { parentId: node.parentId, index: childrenOf(tree, node.parentId, "body").indexOf(node) + 1 };
+}

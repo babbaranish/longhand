@@ -15,11 +15,11 @@ import { WritingSection } from "./WritingSection";
 const SECTIONS: SectionLink[] = [
   { id: "appearance", label: "Appearance" },
   { id: "writing", label: "Writing" },
+  { id: "backup", label: "Backup" },
   { id: "toolbar", label: "Toolbar" },
   { id: "shortcuts", label: "Shortcuts" },
   { id: "checks", label: "Writing checks" },
   { id: "goal", label: "Daily goal" },
-  { id: "backup", label: "Backup" },
   { id: "security", label: "Security" },
 ];
 
@@ -39,11 +39,11 @@ export function SettingsForm({ initial }: { initial: Preferences }) {
     >
       <AppearanceSection prefs={prefs} save={save} />
       <WritingSection prefs={prefs} save={save} preview={preview} />
+      <BackupSection />
       <ToolbarSection prefs={prefs} save={save} />
       <ShortcutsSection prefs={prefs} save={save} />
       <ChecksSection prefs={prefs} save={save} />
       <GoalSection prefs={prefs} save={save} />
-      <BackupSection />
       <SecuritySection />
     </PageFrame>
   );

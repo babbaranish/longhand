@@ -31,6 +31,34 @@ const isPartLine = (text: string) => numberedLine(text)?.number === null;
 
 export const isChapterLine = (text: string) => chapterLine(text) !== null || NAMED.test(text.trim());
 
+const BARE = /^(\d{1,3})\.?$/;
+export const isBareNumber = (text: string) => BARE.test(text.trim());
+
+/**
+ * Lines with nothing but 1, 2, 3 and so on become "Chapter 1" and so on. Page numbers and numbers in a story look the
+ * same, so only when nothing else heads the chapters, the count never starts again, and the text before each number is
+ * finished. One in four may lack its full stop.
+ */
+function readBareNumbers(all: Block[], texts: string[]) {
+  const ranks = all.flatMap(({ rank }) => rank ?? []);
+  if (new Set(ranks).size < ranks.length || texts.some((text) => chapterLine(text))) return;
+  const found: number[] = [];
+  let unfinished = 0;
+  for (const [i, text] of texts.entries()) {
+    const number = all[i].rank === undefined ? Number(BARE.exec(text)?.[1]) : NaN;
+    if (number === 1 && found.length > 0) return;
+    if (number !== found.length + 1) continue;
+    if (found.length > 0) {
+      if (found[found.length - 1] === i - 1) return;
+      const isHeading = all[i - 1].rank !== undefined || isPartLine(texts[i - 1]);
+      if (!isHeading && /[\p{L}\p{N},;-]$/u.test(texts[i - 1])) unfinished++;
+    }
+    found.push(i);
+  }
+  if (found.length < 2 || unfinished * 4 > found.length) return;
+  found.forEach((at, i) => (texts[at] = `Chapter ${i + 1}`));
+}
+
 function numberOf(word: string): number {
   const text = word.toLowerCase();
   if (/^\d+$/.test(text)) return Number(text);
@@ -76,6 +104,7 @@ const wordsIn = (content: JSONContent[]) => countWords(content.map(plainText).jo
 
 export function findChapters(all: Block[]): Found {
   const texts = all.map(({ node }) => (node.type === "heading" || node.type === "paragraph" ? plainText(node).trim() : ""));
+  readBareNumbers(all, texts);
   // Where a file is divided into parts and nothing else, the parts are its chapters.
   const inParts = texts.some((text, i) => isChapterLine(text) || (Boolean(all[i].rank) && !isPartLine(text)));
   const isPart = (i: number) => inParts && isPartLine(texts[i]);

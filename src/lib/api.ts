@@ -20,7 +20,9 @@ export async function api<T>(
   try {
     response = await fetch(path, {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
-      headers: init.body === undefined || isRaw ? undefined : { "Content-Type": "application/json" },
+      // The server may be in another time zone, and has to know what was made on the writer's own day.
+      headers: init.body === undefined || isRaw
+        ? undefined : { "Content-Type": "application/json", "X-Utc-Offset": String(new Date().getTimezoneOffset()) },
       body: init.body === undefined ? undefined : isRaw ? (init.body as Blob) : JSON.stringify(init.body),
       signal: init.signal,
       keepalive: init.keepalive,
@@ -28,7 +30,7 @@ export async function api<T>(
     });
   } catch (error) {
     if ((error as Error).name === "AbortError") throw error;
-    throw new ApiError("offline", "Longhand can't reach the server. Your text is saved in this browser and will sync when it's back.");
+    throw new ApiError("offline", "Longhand can't reach the server. Try again when it's back.");
   }
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as ApiErrorBody | null;

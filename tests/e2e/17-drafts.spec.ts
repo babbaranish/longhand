@@ -45,10 +45,17 @@ test("a draft can be started blank, copied, renamed, deleted and brought back", 
   // The copy has the letters typed just before it was asked for.
   await page.keyboard.type(" And more.");
   await act(page, "Draft 2", "Duplicate");
-  await expect(inList(page, "Draft 2 copy")).toBeVisible();
+  await expect(inList(page, "Draft 2 copy")).toContainText("Open now");
+  await expect(page.getByText("You are now in Draft 2 copy")).toBeVisible();
   await expect.poll(async () => (await drafts(api, chapter)).length).toBe(3);
   const copy = (await drafts(api, chapter))[2];
   expect(await api.text(copy.id)).toBe("A second beginning. And more.");
+  // What is typed next is for the copy.
+  await expect(manuscript(page)).toBeFocused();
+  await toEnd(page);
+  await page.keyboard.type(" In the copy.");
+  await expect.poll(() => api.text(copy.id)).toBe("A second beginning. And more. In the copy.");
+  expect(await api.text(second.id)).toBe("A second beginning. And more.");
 
   await act(page, "Draft 2 copy", "Rename");
   await page.getByLabel("Name of Draft 2 copy").fill("  Ines tells it  ");
@@ -71,7 +78,7 @@ test("a draft can be started blank, copied, renamed, deleted and brought back", 
 
   // Deleting the open one goes to the primary one, and undo has its last letters.
   await openRow(page, "Ines tells it").click();
-  await expect(manuscript(page)).toHaveText("A second beginning. And more.");
+  await expect(manuscript(page)).toHaveText("A second beginning. And more. In the copy.");
   await toEnd(page);
   await page.keyboard.type(" Last words.");
   await act(page, "Ines tells it", "Delete");
@@ -80,9 +87,72 @@ test("a draft can be started blank, copied, renamed, deleted and brought back", 
   await expect(manuscript(page)).toHaveText("The lamp was lit.");
   await undoIn(page, "Deleted “Ines tells it”").click();
   await openRow(page, "Ines tells it").click();
-  await expect(manuscript(page)).toHaveText("A second beginning. And more. Last words.");
-  await expectSaved(page, api, copy.id, "A second beginning. And more. Last words.");
+  await expect(manuscript(page)).toHaveText("A second beginning. And more. In the copy. Last words.");
+  await expectSaved(page, api, copy.id, "A second beginning. And more. In the copy. Last words.");
 });
+
+/** Keeps new drafts on their way to the server until they are let go. */
+async function slowDrafts(page: Page) {
+  let asked = () => {};
+  let release = () => {};
+  const isAsked = new Promise<void>((resolve) => { asked = resolve; });
+  const isReleased = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/nodes/*/drafts", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    asked();
+    await isReleased;
+    await route.continue();
+  });
+  return { isAsked, release };
+}
+
+for (const [how, name, start] of [
+  ["copy", "Duplicated as “First draft copy”", (page: Page) => act(page, "First draft", "Duplicate")],
+  ["blank draft", "Added “Draft 2”", (page: Page) => page.getByRole("button", { name: "New blank draft" }).click()],
+] as const) {
+  test(`a ${how} that takes long does not take the writer out of a sentence`, async ({ page, api }) => {
+    const { id, chapter } = await book(api, "Slow line");
+    await openBook(page, id);
+    await openTool(page, "Drafts");
+    const slow = await slowDrafts(page);
+    await start(page);
+    await slow.isAsked;
+    await toEnd(page);
+    await page.keyboard.type(" It went");
+    slow.release();
+    const message = page.locator("[data-toast-id]").filter({ hasText: name });
+    await expect(message).toBeVisible();
+    await page.keyboard.type(" on burning.");
+    await expect(manuscript(page)).toHaveText("The lamp was lit. It went on burning.");
+    await expect.poll(() => api.text(chapter)).toBe("The lamp was lit. It went on burning.");
+    await expect(page).not.toHaveURL(/draft=/);
+    await message.getByRole("button", { name: "Open" }).click();
+    await expect(page).toHaveURL(/draft=/);
+  });
+
+  test(`a ${how} that takes long does not pull the writer back from another chapter`, async ({ page, api }) => {
+    const { id, chapter } = await book(api, "Moved on");
+    const second = await api.addNode(id, { title: "Second" });
+    await openBook(page, id, chapter);
+    await openTool(page, "Drafts");
+    const slow = await slowDrafts(page);
+    await start(page);
+    await slow.isAsked;
+    await row(page, /Second, /).click();
+    await expect(page).toHaveURL(new RegExp(second.id));
+    slow.release();
+    const message = page.locator("[data-toast-id]").filter({ hasText: name });
+    await expect(message).toBeVisible();
+    await expect(manuscript(page)).toBeFocused();
+    await page.keyboard.type("Here.");
+    await expect.poll(() => api.text(second.id)).toBe("Here.");
+    const made = (await drafts(api, chapter))[1];
+    expect(await api.text(made.id)).not.toContain("Here.");
+    // The message still leads to it, in its own chapter.
+    await message.getByRole("button", { name: "Open" }).click();
+    await expect(page).toHaveURL(new RegExp(`node=${chapter}.*draft=${made.id}`));
+  });
+}
 
 test("typing while switching drafts never puts a letter in the other one", async ({ page, api }) => {
   test.setTimeout(180_000);
@@ -503,6 +573,43 @@ test("a book deleted in another window says so, keeps what is written, and can b
   await page.reload();
   await expect(page.getByText("Gone book").first()).toBeVisible();
 });
+
+/* ---- An old version beside the text ---- */
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+  test(`a version shows what has changed since, at ${width} by ${height}`, async ({ openBrowser, api }) => {
+    const { id, chapter } = await book(api, "Since then", [], ["The lamp was lit.", "Nobody came to the harbour that night.", "A paragraph nobody liked."]);
+    await api.call("POST", `/api/documents/${chapter}/versions`, { name: "Before the storm" });
+    const phone = width < 768;
+    const page = await (await openBrowser({ viewport: { width, height }, ...(phone && { hasTouch: true, isMobile: true }) })).newPage();
+    await openBook(page, id);
+    await manuscript(page).getByText("harbour").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" But we did.");
+    await openTool(page, "Versions");
+    await page.getByRole("button", { name: /^Before the storm/ }).click();
+    const open = page.getByRole("button", { name: "Compare with now" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Before the storm, compared with now" });
+    await expect(dialog.getByRole("insertion")).toHaveText([" But we did."]);
+    await expect(dialog.getByRole("deletion")).toHaveCount(0);
+    await expect(dialog.getByText("1 change", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Next change" }).click();
+    await expect(dialog.getByText("1 of 1 change", { exact: true })).toBeVisible();
+    // What is the same is on both sides where there is room, and once on a phone.
+    await expect(dialog.getByText("The lamp was lit.").filter({ visible: true })).toHaveCount(phone ? 1 : 2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    await page.screenshot({ path: test.info().outputPath("version.png") });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+    // From here to the old words and back.
+    await page.getByRole("button", { name: "Restore this version" }).click();
+    await expect(manuscript(page)).not.toContainText("But we did.");
+    await open.click();
+    await expect(dialog.getByText("The words are the same now.")).toBeVisible();
+  });
+}
 
 /* ---- Two drafts beside each other ---- */
 

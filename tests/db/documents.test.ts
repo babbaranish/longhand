@@ -227,7 +227,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("documents and versions", () => 
     await save(window);
     await versions.restoreVersion(owner, named.id, day);
     await save(window);
-    expect(body(window).length).toBe(1);
+    expect(toPlainText(stateOf(window)).trim()).toBe("The ferry came in.");
     expect(await saved()).toBe("The ferry came in.");
     expect(readComments(window).get(id)?.text).toBe("Which one?");
   });

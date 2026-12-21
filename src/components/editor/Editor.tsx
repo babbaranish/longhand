@@ -26,16 +26,19 @@ const FONTS: Record<EditorFont, string> = {
   typewriter: "ui-monospace, Menlo, Consolas, monospace",
 };
 
-/** The space under the last line belongs to the text: a click there carries on from the end. */
-function clickBelowText(view: EditorView, event: MouseEvent): boolean {
+/** The space under the last line belongs to the text: a click there, at `y`, carries on from the end. */
+export function toEndOfText(view: EditorView, y: number): boolean {
   const last = view.dom.lastElementChild;
-  if (!view.editable || event.button !== 0 || event.shiftKey || event.target !== view.dom || !last) return false;
-  if (event.clientY <= last.getBoundingClientRect().bottom) return false;
-  event.preventDefault();
+  if (!view.editable || !last || y <= last.getBoundingClientRect().bottom) return false;
   const { tr, doc, schema } = view.state;
   if (!doc.lastChild?.isTextblock) tr.insert(doc.content.size, schema.nodes.paragraph.create());
   view.dispatch(tr.setSelection(Selection.atEnd(tr.doc)));
   view.focus();
+  return true;
+}
+function clickBelowText(view: EditorView, event: MouseEvent): boolean {
+  if (event.button !== 0 || event.shiftKey || event.target !== view.dom || !toEndOfText(view, event.clientY)) return false;
+  event.preventDefault();
   return true;
 }
 

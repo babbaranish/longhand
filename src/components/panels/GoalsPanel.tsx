@@ -6,26 +6,30 @@ import { GoalDialog } from "@/components/goals/GoalDialog";
 import { GoalItem, type GoalView } from "@/components/goals/GoalItem";
 import { History } from "@/components/goals/History";
 import { TodayGoal } from "@/components/goals/TodayGoal";
-import { chapterNames, count, goalName } from "@/components/goals/goal-text";
+import { chapterNames, count, goalName, plural } from "@/components/goals/goal-text";
 import { notSaved, useGoals, type GoalPatch } from "@/components/goals/use-goals";
 import { Button, SaveStatus, useToast } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { EVERY_BOOK_DAILY, everyBookDaily, goalProgress, goalState, type GoalContext, type Written } from "@/lib/goals";
-import { useLiveStats, useLiveToday, useUnsavedWords } from "@/lib/manuscript/live-stats";
+import { sessions } from "@/lib/manuscript/browser";
+import { useLiveStats, useLiveToday } from "@/lib/manuscript/live-stats";
 import type { Goal, GoalKind, Preferences, Project, TreeNode, WritingStats } from "@/lib/types";
 import { localDay } from "@/lib/words";
 
 const THROTTLE_MS = 10_000;
+const SETTLE_MS = 1_000;
 const MINUTE = 60_000;
 /** Enough for twelve whole months. */
 const HISTORY_DAYS = 366;
 
-/** Stored numbers with today's words as they are now. Today never shows less than the server has counted. */
-function withToday(stats: WritingStats, today: string, live: number | undefined, typed: number): Written {
-  // Right after midnight, or when it passes offline, the stored numbers are still about yesterday.
-  const counted = stats.days.at(-1)?.day === today ? stats.today : 0;
-  const more = Math.max(0, (live ?? counted + typed) - counted);
-  return { today: counted + more, week: stats.week + more, month: stats.month + more };
+/** Right after midnight, or when it passes offline, the stored numbers are still about yesterday. */
+const storedToday = (stats: WritingStats, today: string) => (stats.days.at(-1)?.day === today ? stats.today : 0);
+
+/** Stored numbers with today's words as they are now: more after writing, fewer after deleting. */
+function withToday(stats: WritingStats, today: string, live: number | undefined): Written {
+  const stored = storedToday(stats, today);
+  const change = (live ?? stored) - stored;
+  return { today: stored + change, week: stats.week + change, month: stats.month + change };
 }
 
 export function GoalsPanel({
@@ -61,7 +65,6 @@ export function GoalsPanel({
   const [dialog, setDialog] = useState<{ open: boolean; goal: Goal | null; kind: GoalKind }>({ open: false, goal: null, kind: "daily" });
   const heading = useRef<HTMLHeadingElement>(null);
   const live = useLiveToday(projectId);
-  const unsaved = useUnsavedWords(documentId);
   const openWords = useLiveStats(documentId)?.words;
 
   useEffect(() => {
@@ -69,28 +72,38 @@ export function GoalsPanel({
     return () => clearInterval(timer);
   }, []);
 
-  // Runs on mount and after saves, at most once per 10 seconds. What is typed in between comes from the open draft.
+  // Runs on mount and after saves and changes to the chapters, at most once per 10 seconds. What is typed in between comes
+  // from the open draft.
   useEffect(() => {
     const controller = new AbortController();
+    // A chapter leaves the list before the server has deleted it, and then `nodes` changes once more.
+    const wait = loadedAt.current && Math.max(SETTLE_MS, loadedAt.current + THROTTLE_MS - Date.now());
+    const before = loadedAt.current;
+    let waiting = false;
     const timer = setTimeout(() => {
-      loadedAt.current = Date.now();
+      const askedAt = (loadedAt.current = Date.now());
+      waiting = true;
       Promise.all([
         api<WritingStats>(`/api/stats?projectId=${projectId}&today=${today}`, { signal: controller.signal }),
         api<WritingStats>(`/api/stats?today=${today}&days=${HISTORY_DAYS}`, { signal: controller.signal }),
       ])
         .then(([book, all]) => {
+          sessions().hearToday(projectId, { day: today, project: book.today, all: all.today }, askedAt);
           setStats({ book, all });
           setStatsError(null);
+          waiting = false;
         })
         .catch((err: unknown) => {
           if (!controller.signal.aborted) setStatsError(err instanceof Error ? err : new Error("Something went wrong. Try again."));
         });
-    }, Math.max(0, loadedAt.current + THROTTLE_MS - Date.now()));
+    }, wait);
     return () => {
       clearTimeout(timer);
       controller.abort();
+      // A load that was cut off does not count, or the next one would wait the whole 10 seconds.
+      if (waiting) loadedAt.current = before;
     };
-  }, [projectId, project.wordCount, textSavedAt, today, reload]);
+  }, [projectId, nodes, textSavedAt, today, reload]);
 
   const retry = () => {
     loadedAt.current = 0;
@@ -150,14 +163,13 @@ export function GoalsPanel({
     return <div className="p-4">{alert ?? <p role="status" className="text-sm text-ink-soft">Loading your goals.</p>}</div>;
   }
 
-  const typed = Math.max(0, unsaved);
   // The whole count of the open draft, as in the chapter list: adding what is unsaved would count it twice, or not at
   // all, for a moment while a save comes in. Only the primary draft counts, and it is the one its chapter names.
   const counted = openNode && openWords !== undefined
     ? nodes.map((node) => (node === openNode ? { ...node, wordCount: openWords } : node)) : nodes;
   const context: GoalContext = {
-    book: withToday(stats.book, today, live?.project, typed),
-    all: withToday(stats.all, today, live?.all, typed),
+    book: withToday(stats.book, today, live?.project),
+    all: withToday(stats.all, today, live?.all),
     words: counted.reduce((sum, node) => sum + node.wordCount, 0),
     nodes: counted,
   };
@@ -192,7 +204,7 @@ export function GoalsPanel({
     );
 
   const days = stats.all.days.map((day) => (day.day === today ? { ...day, words: context.all.today } : day));
-  const streakNow = stats.all.today === 0 && context.all.today > 0 ? stats.all.streak + 1 : stats.all.streak;
+  const streakNow = stats.all.streak + Number(context.all.today > 0) - Number(storedToday(stats.all, today) > 0);
 
   return (
     <div className="flex flex-col gap-6 p-4 pb-8">
@@ -242,6 +254,7 @@ export function GoalsPanel({
             ))}
           </tbody>
         </table>
+        <p className="text-sm tabular-nums">{`${plural(context.words, "word")} in this book now.`}</p>
         <History days={days} goals={{ days: lineFor("daily"), weeks: lineFor("weekly"), months: lineFor("monthly") }} />
       </section>
 

@@ -2,11 +2,15 @@
 
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
-import { ListTree, Plus } from "lucide-react";
+import { ListTree, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent, type MouseEvent,
 } from "react";
+import { MoveDialog } from "@/components/outline/MoveDialog";
+import { planRows, targetsFor } from "@/components/outline/rows";
 import { Button, Menu, type MenuItem } from "@/components/ui";
 import {
   blockOf, leafScale, outline, placeOf, project, samePlace, sectionId, spokenName, spokenPlace, steadyScale, step,
@@ -25,6 +29,8 @@ interface ChapterEdgeProps {
   /** Without an index the new row goes last. */
   onCreate(input: { kind: NodeKind; section: Section; parentId: string | null; index?: number }): void;
   onRename(id: string, title: string): void;
+  /** A chapter or scene that was just added got its name with Enter, so the writer is ready to write in it. */
+  onNamed?(nodeId: string): void;
   onMove(id: string, place: Place): void;
   onDuplicate(id: string): void;
   onDelete(id: string): void;
@@ -47,7 +53,7 @@ const rowElement = (list: Element | null, id: string) =>
   list?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
 
 export function ChapterEdge({
-  tree: saved, activeId, onOpen, onCreate, onRename, onMove, onDuplicate, onDelete, onOpenOutline, live,
+  tree: saved, activeId, onOpen, onCreate, onRename, onNamed, onMove, onDuplicate, onDelete, onOpenOutline, live,
 }: ChapterEdgeProps) {
   // Deferred, so counting in the list never holds up a key press. The counts replace the saved ones: a late
   // difference would be added to a tree that holds those words already.
@@ -60,9 +66,13 @@ export function ChapterEdge({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [focusId, setFocusId] = useState(activeId);
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const pathname = usePathname();
   const [status, setStatus] = useState("");
   const list = useRef<HTMLDivElement>(null);
   const expected = useRef<Expected | null>(null);
+  /** the new row that is getting its first name */
+  const unnamed = useRef<string | null>(null);
   const typed = useRef({ text: "", at: 0 });
   const latest = useRef<{
     toggle(id: string): void;
@@ -133,13 +143,17 @@ export function ChapterEdge({
       && node.kind === wanted.kind && node.parentId === wanted.parentId && node.section === wanted.section);
     if (!wanted || !born) return;
     expected.current = null;
+    unnamed.current = born.id;
     setRenamingId(born.id);
     setFocusId(born.id);
   }, [tree]);
 
   const active = all.find((row) => row.id === activeId);
   const currentChapter = active?.kind === "scene" ? active.parentId : active?.kind === "chapter" ? active.id : null;
+  /** Below the chapter the writer is in, or last in the part that is open. */
   function addChapter() {
+    const chapter = all.find((row) => row.id === currentChapter);
+    if (chapter) return add("chapter", "body", placeOf(chapter).parentId, chapter.index + 1);
     const part = [activeId, ...ancestors(activeId)].find((id) => holdsChapters(all.find((row) => row.id === id)?.kind));
     const last = all.filter((row) => row.depth === 0 && row.section === "body").at(-1);
     add("chapter", "body", part ?? (last && holdsChapters(last.kind) ? last.id : null));
@@ -157,6 +171,13 @@ export function ChapterEdge({
     move(id, place);
     setStatus(moved(id, place));
     focusRow(id);
+  }
+  const plan = useMemo(() => (movingId ? planRows(tree) : []), [movingId, tree]);
+  const moving = plan.find((row) => row.id === movingId);
+  function endMove(id: string) {
+    setMovingId(null);
+    // Once the dialog is gone: the menu button it would give the focus back to is only there while its row has it.
+    requestAnimationFrame(() => focusRow(id));
   }
   const { context, dragged, lifted, landing: line, moved } = useRowDrag({
     rows, all, list, where: (id, place) => spokenPlace(all, id, place), onStart: () => setRenamingId(null), onDrop: move,
@@ -187,6 +208,7 @@ export function ChapterEdge({
       { label: "Duplicate", onSelect: () => { expected.current = null; onDuplicate(id); focusRow(id); } },
       { label: "Move up", disabled: !up, onSelect: () => moveFromMenu(id, up) },
       { label: "Move down", disabled: !down, onSelect: () => moveFromMenu(id, down) },
+      ...(kind === "page" ? [] : [{ label: "Move to…", onSelect: () => setMovingId(id) }]),
       ...parts.map((part) => ({
         label: `Move into ${shorten(spokenName(part))}`,
         onSelect: () => moveFromMenu(id, { parentId: part.id, section: "body", index: part.childCount }),
@@ -219,9 +241,13 @@ export function ChapterEdge({
   };
   const renamed = (id: string, title: string | null, byKey: boolean) => {
     setRenamingId(null);
+    const row = all.find((r) => r.id === id);
+    const ready = unnamed.current === id && byKey && title !== null && (row?.kind === "chapter" || row?.kind === "scene");
+    unnamed.current = null;
     const next = title?.trim();
-    if (next !== undefined && next !== all.find((row) => row.id === id)?.title) onRename(id, next);
-    if (byKey) focusRow(id);
+    if (next !== undefined && next !== row?.title) onRename(id, next);
+    if (ready && onNamed) onNamed(id);
+    else if (byKey) focusRow(id);
   };
   const activate = (row: OutlineRow) => {
     if (row.kind !== "section") onOpen(row.id);
@@ -323,7 +349,7 @@ export function ChapterEdge({
             role="tree"
             aria-label="Chapters"
             aria-describedby={helpId}
-            className="pb-16 [direction:ltr]"
+            className="[direction:ltr]"
             onClick={onClick}
             onDoubleClick={onDoubleClick}
             onKeyDown={onKeyDown}
@@ -351,9 +377,25 @@ export function ChapterEdge({
               ))}
             </SortableContext>
           </div>
+          <Link
+            href={`${pathname}/details#deleted-chapters`}
+            className="mt-6 mb-16 flex min-h-9 items-center gap-2 px-4 text-sm text-ink-soft [direction:ltr] -outline-offset-2 hover:text-ink touch:min-h-11"
+          >
+            <Trash2 aria-hidden="true" size={16} strokeWidth={1.75} />Deleted chapters
+          </Link>
         </div>
         {dragged && <DragLabel {...dragged} />}
       </DndContext>
+      {moving && (
+        <MoveDialog
+          key={moving.id} row={moving} name={spokenName(moving)} targets={targetsFor(plan, moving.id)}
+          onClose={() => endMove(moving.id)}
+          onMove={(place) => {
+            moveFromMenu(moving.id, place);
+            endMove(moving.id);
+          }}
+        />
+      )}
     </section>
   );
 }

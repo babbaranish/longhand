@@ -1,5 +1,5 @@
 import { type Block, inlineContent, isSceneBreak, paragraph, type Reading, SCENE_BREAK, UnreadableFile } from "./blocks";
-import { isChapterLine } from "./chapters";
+import { isBareNumber, isChapterLine } from "./chapters";
 
 /** UTF-8 or UTF-16 when the file says so or it fits, otherwise what old Windows programs wrote. */
 export function decodeText(bytes: Uint8Array): string {
@@ -54,11 +54,11 @@ export function readText(text: string): Reading {
         if (run.length > 0) blocks.push(...(wrapped ? [oneLine(run)] : run).map((line) => ({ node: plain(line) })));
         run = [];
       };
-      for (const line of lines) {
+      for (const [i, line] of lines.entries()) {
         if (isSceneBreak(line)) {
           end();
           blocks.push({ node: SCENE_BREAK });
-        } else if (isChapterLine(line)) {
+        } else if (isChapterLine(line) || (i === 0 && isBareNumber(line))) {
           end();
           blocks.push({ node: plain(line) });
         } else run.push(line);

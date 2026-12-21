@@ -44,6 +44,44 @@ describe("findChapters", () => {
     expect(of(["Prologue", "Chapter One\nRain", "Interlude", "Chapter Two\nSun", "Chapter One\nDust"])).toEqual(["Prologue", "Rain", "Interlude", "Sun", "Chapter One: Dust"]);
   });
 
+  describe("bare numbers", () => {
+    const lines = (...texts: string[]) => findChapters(texts.map((text) => para(text)));
+
+    it("splits where they count up from 1", () => {
+      const found = lines("The Salt Road", "1", "It rained.", "2.", "She left.", "3", "Nobody came.");
+      expect(found.by).toBe("lines");
+      expect(found.chapters.map(({ title, words }) => [title, words])).toEqual([["Opening pages", 3], ["Chapter 1", 2], ["Chapter 2", 2], ["Chapter 3", 2]]);
+      expect(found.whole.content).toHaveLength(7);
+    });
+
+    it("takes them beside a title, a prologue and parts, and leaves other numbers in the text", () => {
+      expect(titles([head(1, "My Book"), para("Prologue"), para("a."), para("1"), para("b."), para("1984"), para("7"), para("c."), para("2"), para("d.")])).toEqual(["Prologue", "Chapter 1", "Chapter 2"]);
+      expect(lines("Part One", "1", "a.", "Part Two", "2", "b.").chapters.map((chapter) => chapter.title)).toEqual(["Chapter 1", "Chapter 2"]);
+    });
+
+    it.each([
+      ["one number alone", ["a.", "1", "b."]],
+      ["a count that does not start at 1", ["a.", "4", "b.", "5", "c."]],
+      ["a countdown", ["3", "a.", "2", "b.", "1", "c."]],
+      ["a count that starts again", ["1", "a.", "2", "b.", "1", "c.", "2", "d."]],
+      ["a column of numbers", ["a.", "1", "2", "3", "b."]],
+      ["page numbers in the middle of sentences", ["She went", "1", "down to the", "2", "shore. It was", "3", "cold."]],
+    ])("does not split on %s", (_, texts) => {
+      expect(lines(...texts)).toMatchObject({ by: null, chapters: [{ words: texts.join(" ").split(" ").length }] });
+    });
+
+    it("leaves them alone inside chapters that have names", () => {
+      expect(titles([head(1, "Rain"), para("1"), para("a."), para("2"), para("b."), head(1, "Sun"), para("c.")])).toEqual(["Rain", "Sun"]);
+      expect(lines("Chapter 1", "1", "a.", "2", "b.", "Chapter 2", "c.").chapters).toHaveLength(2);
+    });
+
+    it("finds one right above a paragraph of fixed width", () => {
+      const line = "The rain had been falling on the harbour since the early hours";
+      const { blocks } = readText(`1\n${line}\nand would not stop.\n\n2\n${line}\nof the day.\n`);
+      expect(findChapters(blocks).chapters.map((chapter) => chapter.title)).toEqual(["Chapter 1", "Chapter 2"]);
+    });
+  });
+
   it("puts a part's name at the top of the chapter that follows it", () => {
     const found = findChapters([head(1, "Part One"), head(1, "Rain"), para("a"), head(1, "Part Two: Dry"), head(1, "Sun"), para("b")]);
     expect(found.chapters.map((chapter) => chapter.title)).toEqual(["Rain", "Sun"]);

@@ -7,7 +7,7 @@ import { db, type Tx } from "@/server/db";
 import { documents, projects } from "@/server/db/schema";
 import { AppError, notFound } from "@/server/errors";
 import { emptyState } from "@/server/manuscript/yjs";
-import { lockDocument, storeNodeWords } from "./documents";
+import { countDrafts, lockDocument, storeNodeWords } from "./documents";
 import { assertNode } from "./nodes";
 
 const MAX_DRAFTS = 50;
@@ -76,6 +76,7 @@ export async function updateDraft(
   userId: string,
   documentId: string,
   input: z.output<typeof draftUpdate>,
+  offset?: number,
 ): Promise<{ draft: Draft; node: TreeNode; projectWordCount: number }> {
   return db().transaction(async (tx) => {
     const current = await lockDocument(tx, userId, documentId);
@@ -106,6 +107,9 @@ export async function updateDraft(
       })
       .where(eq(documents.id, documentId))
       .returning(info);
+    if (input.deleted || current.deletedAt) {
+      await countDrafts(tx, { userId, projectId, offset }, eq(documents.id, documentId), input.deleted === true);
+    }
     // Last, so that it carries the new totals. It refuses a deleted chapter, which undoes all of the above.
     return { draft: toDraft(row), node: await assertNode(userId, nodeId, tx), projectWordCount };
   });

@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/api";
 import { putComment, updateComment } from "@/lib/comments/comments";
 import { OnlyCopyError, Sessions } from "@/lib/manuscript/session";
 import { YJS_FIELD } from "@/lib/types";
+import { emptyState } from "@/server/manuscript/yjs";
 import { FakeProfile } from "./fake-browser";
 import { addParagraph, FakeServer, gate, paragraphs, removeParagraph, textOf, type, typeIn } from "./fake-server";
 
@@ -81,6 +82,70 @@ describe("opening", () => {
     await wait(1_000);
     expect(view().doc).not.toBeNull();
     expect(view().error).toBeNull();
+  });
+
+  describe("a new chapter that this browser holds only the blank paragraph of", () => {
+    beforeEach(async () => {
+      Y.applyUpdate(server.doc, emptyState());
+      const { close } = await opened();
+      close();
+      await wait(2_000);
+      expect(profile.stores.get("n1")).not.toHaveLength(0);
+      typeIn(server.doc, 0, "Written on the other device.");
+    });
+
+    it("shows no page offline, where new words would join text it does not have", async () => {
+      server.intercept = offline;
+      const { view } = await opened();
+      expect(view()).toMatchObject({ doc: null, save: { phase: "loading" }, error: expect.stringMatching(/isn't stored in this browser/) });
+      server.intercept = null;
+      await wait(1_000);
+      expect(paragraphs(view().doc!)).toEqual(["<paragraph>Written on the other device.</paragraph>"]);
+      expect(view().error).toBeNull();
+    });
+
+    it("shows no page online before the server's first answer", async () => {
+      const held = gate();
+      server.intercept = async (merge) => {
+        await held.passed;
+        return merge();
+      };
+      const { view } = await opened();
+      expect(view()).toMatchObject({ doc: null, save: { phase: "loading" }, error: null });
+      held.open();
+      await wait(0);
+      expect(paragraphs(view().doc!)).toEqual(["<paragraph>Written on the other device.</paragraph>"]);
+    });
+  });
+
+  it("shows no page offline for text whose earlier part is missing, but does not take it for empty", async () => {
+    const elsewhere = new Y.Doc();
+    addParagraph(elsewhere, "Earlier.");
+    const known = Y.encodeStateVector(elsewhere);
+    typeIn(elsewhere, 0, " Later.");
+    profile.stores.set("n1", [emptyState(), Y.encodeStateAsUpdate(elsewhere, known)]);
+    server.intercept = offline;
+    const { view, sessions } = await opened();
+    expect(view()).toMatchObject({ doc: null, error: expect.stringMatching(/isn't stored in this browser/) });
+    await expect(sessions.clearLocal()).rejects.toThrow();
+    expect(profile.stores.size).toBe(1);
+  });
+
+  it("takes words in a new chapter that goes offline once it is open, and shows them again offline", async () => {
+    Y.applyUpdate(server.doc, emptyState());
+    const { view, doc } = await opened();
+    server.intercept = offline;
+    typeIn(doc(), 0, "First words.");
+    await wait(60_000);
+    expect(view()).toMatchObject({ doc: expect.anything(), save: { phase: "failed" } });
+    vi.clearAllTimers();
+    profile.channels.clear();
+
+    const again = await opened();
+    expect(paragraphs(again.doc())).toEqual(["<paragraph>First words.</paragraph>"]);
+    server.intercept = null;
+    await wait(1_000);
+    expect(paragraphs(server.doc)).toEqual(["<paragraph>First words.</paragraph>"]);
   });
 
   it("gives the same view object until something changes", async () => {
@@ -492,6 +557,13 @@ describe("signing out", () => {
     it("is not held up by a copy with nothing in it", async () => {
       const sessions = await lost();
       profile.stores.set("n1", [Y.encodeStateAsUpdate(new Y.Doc())]);
+      await sessions.clearLocal();
+      expect(profile.stores.size).toBe(0);
+    });
+
+    it("is not held up by a new chapter that nobody wrote in", async () => {
+      const sessions = await lost();
+      profile.stores.set("n1", [emptyState()]);
       await sessions.clearLocal();
       expect(profile.stores.size).toBe(0);
     });

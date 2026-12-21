@@ -3,8 +3,9 @@ import type { z } from "zod";
 import type { Project } from "@/lib/types";
 import type { projectCreate, projectUpdate } from "@/lib/validation";
 import { db, type Db, type Tx } from "../db";
-import { assets, nodes, projects } from "../db/schema";
+import { assets, documents, nodes, projects } from "../db/schema";
 import { AppError, notFound } from "../errors";
+import { countDrafts } from "./documents";
 import { firstDraft } from "./drafts";
 import { ensureBookGoal } from "./goals";
 import { refuseUnseen } from "./unseen";
@@ -108,6 +109,7 @@ export async function updateProject(
   userId: string,
   projectId: string,
   input: z.output<typeof projectUpdate>,
+  offset?: number,
 ): Promise<Project> {
   const { archived, deleted, frontMatter, was, ...fields } = input;
   const now = new Date();
@@ -125,12 +127,16 @@ export async function updateProject(
   return db().transaction(async (tx) => {
     await assertCover(tx, userId, fields.coverAssetId);
     const mine = and(eq(projects.id, projectId), eq(projects.userId, userId));
-    if (was) {
+    if (was || deleted !== undefined) {
       const [stored] = await tx.select().from(projects).where(mine).for("update");
       if (!stored) throw notFound("This book");
-      const { frontMatter: pages, ...texts } = was;
+      const { frontMatter: pages, ...texts } = was ?? {};
       refuseUnseen(stored, fields, texts);
       refuseUnseen(stored.frontMatter, frontMatter ?? {}, pages);
+      if (deleted !== undefined && deleted !== (stored.deletedAt !== null)) {
+        const live = and(eq(nodes.projectId, projectId), isNull(nodes.deletedAt), isNull(documents.deletedAt));
+        await countDrafts(tx, { userId, projectId, offset }, live, deleted);
+      }
     }
     // No deleted filter here on purpose: a deleted book must be findable to restore it.
     const [row] = await tx

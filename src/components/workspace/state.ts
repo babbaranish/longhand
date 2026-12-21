@@ -2,6 +2,22 @@ import { matches, type KeyPress } from "@/lib/editor/shortcuts";
 import type { SaveInfo, SavePhase } from "@/lib/save-info";
 import { SHORTCUT_ACTIONS, TOOL_PANELS, type ShortcutAction, type ToolPanel } from "@/lib/types";
 
+/** What this browser keeps for itself. */
+export const recall = (key: string) => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+export const remember = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage is full or switched off. The next visit starts from the beginning, which is no loss.
+  }
+};
+
 /** How the desk is arranged on this device. */
 export interface Layout {
   chapters: boolean;

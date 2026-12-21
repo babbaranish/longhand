@@ -1,16 +1,22 @@
 "use client";
 
-import type { ComponentProps } from "react";
-import { useState } from "react";
+import type { ComponentProps, ReactNode } from "react";
+import { useId, useState } from "react";
 import { cx } from "./cx";
 
-type IconButtonProps = Omit<ComponentProps<"button">, "aria-label"> & { label: string; active?: boolean };
+type IconButtonProps = Omit<ComponentProps<"button">, "aria-label"> & {
+  label: string;
+  active?: boolean;
+  /** The keys that do the same, as the writer reads them. The tooltip shows them after the name. */
+  keys?: ReactNode;
+};
 
 // The tooltip is a sibling shown through peer selectors, so it never shifts layout.
 // Escape hides it until the pointer leaves or focus moves away.
 export function IconButton({
   label,
   active,
+  keys,
   className,
   type = "button",
   onKeyDown,
@@ -20,12 +26,14 @@ export function IconButton({
   ...rest
 }: IconButtonProps) {
   const [tipHidden, setTipHidden] = useState(false);
+  const keysId = useId();
 
   return (
     <span className="relative inline-flex">
       <button
         type={type}
         aria-label={label}
+        aria-describedby={keys ? keysId : undefined}
         aria-pressed={active}
         className={cx(
           "peer inline-flex size-9 shrink-0 items-center justify-center rounded-sm border border-transparent text-ink forced-colors:border-[ButtonText] transition-[background-color,color,border-color] duration-150 ease-out hover:bg-ink/8 active:bg-ink/12 disabled:cursor-not-allowed disabled:opacity-50 touch:size-11",
@@ -56,6 +64,7 @@ export function IconButton({
         )}
       >
         {label}
+        {keys && <span id={keysId} className="ml-2">{keys}</span>}
       </span>
     </span>
   );

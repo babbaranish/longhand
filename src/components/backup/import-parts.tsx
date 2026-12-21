@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { counted, number } from "@/components/shelf/format";
+import type { ImportResult } from "@/lib/types";
 
 /** The button that was pressed is gone after a step, so focus goes to the new step. Outside a component, so it runs once. */
 export const focusOnMount = (element: HTMLElement | null) => element?.focus();
@@ -22,6 +24,36 @@ export function StepButtons({ children }: { children: ReactNode }) {
 
 export function Problem({ children }: { children: string | null }) {
   return children && <p role="alert" className="text-sm text-danger wrap-anywhere">{children}</p>;
+}
+
+type Restored = Omit<ImportResult, "projectIds" | "theme">;
+
+/** "3 books are on your shelf, 1 archived", or null when no book was added. */
+export function shelfText(books: Restored["books"]): string | null {
+  const archived = books.filter((book) => book.archived).length;
+  const active = books.length - archived;
+  if (books.length === 0) return null;
+  if (active === 0) return `${counted(archived, "book")} ${archived === 1 ? "is" : "are"} archived`;
+  return `${counted(active, "book")} ${active === 1 ? "is" : "are"} on your shelf${archived > 0 ? `, ${number(archived)} archived` : ""}`;
+}
+
+export const looseText = (count: number) => (count === 1 ? "1 character or note" : `${number(count)} characters and notes`);
+
+/** What came along beside the books, or null. */
+export function alsoText({ books, looseEntries, looseGoals, dictionaryWords, settings }: Restored): string | null {
+  const things = [
+    looseEntries > 0 && looseText(looseEntries),
+    looseGoals > 0 && counted(looseGoals, "goal"),
+    dictionaryWords > 0 && counted(dictionaryWords, "dictionary word"),
+    settings && "your settings",
+  ].filter(Boolean);
+  return things.length > 0 ? `${books.length > 0 ? "Also added" : "Added"}: ${things.join(", ")}.` : null;
+}
+
+/** What an import did, in exact numbers. */
+export function restoredText(result: Restored): string {
+  const shelf = shelfText(result.books);
+  return [shelf && `${shelf}.`, alsoText(result)].filter(Boolean).join(" ") || "Everything in this file was here already.";
 }
 
 export const choiceRow = "flex items-start gap-3 text-sm touch:min-h-11 touch:items-center";

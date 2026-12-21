@@ -12,6 +12,7 @@ export function openLive(doc: Y.Doc, extra: Extensions = []) {
   const editor = new Editor({
     element: null,
     extensions: [...manuscriptExtensions(doc), ...extra],
+    enableContentCheck: true,
     // Tiptap reads its usual empty start from HTML, which needs a page. The shared document replaces it.
     content: { type: "doc", content: [{ type: "paragraph" }] },
   });

@@ -2,7 +2,7 @@
 
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { memo, useEffect, useEffectEvent, useLayoutEffect, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useState, type ReactNode } from "react";
 import { useDrafts } from "@/components/drafts/use-drafts";
 import { Editor } from "@/components/editor/Editor";
 import { Button } from "@/components/ui";
@@ -37,12 +37,13 @@ export function ChapterText({
   /** goes up after an older version was restored */
   restored: number;
   /** These three must keep their identity. */
-  onEditor(editor: TiptapEditor | null): void;
+  onEditor(editor: TiptapEditor | null, documentId: string): void;
   onText(actions: TextActions | null): void;
   onWords(documentId: string, count: number): void;
 }) {
   const { doc, error, wordCount, flush, pull } = useDocument(documentId);
   const ready = doc !== null;
+  const onReady = useCallback((editor: TiptapEditor | null) => onEditor(editor, documentId), [onEditor, documentId]);
 
   useEffect(() => {
     if (!ready) return;
@@ -65,7 +66,7 @@ export function ChapterText({
       // A new editor on the same document starts with an empty undo history. The old one would undo into the restored text.
       <QuietEditor
         key={restored} doc={doc} label={label} preferences={preferences} projectId={projectId} editable={editable}
-        extraExtensions={CHECKS} onReady={onEditor}
+        extraExtensions={CHECKS} onReady={onReady}
       />
     );
   }

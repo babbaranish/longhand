@@ -17,6 +17,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   AssetMime,
+  AutoBackupHours,
   Cloth,
   EntryData,
   EntryKind,
@@ -253,6 +254,9 @@ export const driveFolders = pgTable("drive_folders", {
   scriptUrl: text("script_url"),
   secret: text("secret").notNull(),
   checkedAt: at("checked_at"),
+  autoHours: integer("auto_hours").$type<AutoBackupHours>(),
+  pendingFolderId: text("pending_folder_id"),
+  pendingSecret: text("pending_secret"),
   createdAt: at("created_at").notNull().defaultNow(),
 });
 
@@ -269,6 +273,8 @@ export const transfers = pgTable(
     bytesTotal: integer("bytes_total"),
     bytesDone: integer("bytes_done").notNull().default(0),
     error: text("error"),
+    auto: boolean("auto").notNull().default(false),
+    libraryState: text("library_state"),
     createdAt: at("created_at").notNull().defaultNow(),
     updatedAt: at("updated_at").notNull().defaultNow(),
     finishedAt: at("finished_at"),

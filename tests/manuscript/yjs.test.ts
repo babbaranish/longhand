@@ -192,7 +192,7 @@ describe("toJSON", () => {
     const doc = prosemirrorJSONToYDoc(getSchema([StarterKit, Image, sceneBreak]), json, YJS_FIELD);
     expect(toJSON(stateOf(doc))).toEqual(json);
     expect(toPlainText(stateOf(doc))).toBe("Hi you\n\n* * *\n\nTwo");
-    expect(toJSON(emptyState())).toEqual({ type: "doc", content: [] });
+    expect(toJSON(emptyState())).toMatchObject({ type: "doc", content: [{ type: "paragraph" }] });
   });
 });
 
@@ -506,5 +506,9 @@ describe("removesText", () => {
 describe("appendText", () => {
   it("adds paragraphs at the end", () => {
     expect(toPlainText(appendText(stateOf(write(client(), p("One."))), ["Two.", "Three."]))).toBe("One.\n\nTwo.\n\nThree.");
+  });
+
+  it("leaves no empty line in front of the first words", () => {
+    expect(toJSON(appendText(emptyState(), ["One."])).content).toMatchObject([{ content: [{ text: "One." }] }]);
   });
 });

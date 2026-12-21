@@ -15,17 +15,8 @@ export function useLiveStats(documentId: string | null): TextStats | null {
   );
 }
 
-/** Words in the open draft that are not in the server's last count of it. Below zero after deleting. */
-export function useUnsavedWords(documentId: string | null): number {
-  return useSyncExternalStore(
-    onCounts,
-    () => (documentId === null ? 0 : sessions().unsavedWords(documentId)),
-    () => 0,
-  );
-}
-
 /**
- * Today's words, with what is typed but not saved yet. null until a draft of this book has heard from the server.
+ * Today's words, with what is typed but not saved yet. null until the server has said how many.
  * Without a project, `project` is 0. Use it on the page that shows the book: the drafts open there are taken as its own.
  */
 export function useLiveToday(projectId: string | null): { project: number; all: number } | null {

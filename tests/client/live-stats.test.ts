@@ -6,7 +6,7 @@ import { plainText } from "@/lib/manuscript/plain-text";
 import { Sessions } from "@/lib/manuscript/session";
 import { countBlock, TextCounter } from "@/lib/manuscript/text-counter";
 import { YJS_FIELD } from "@/lib/types";
-import { countWords } from "@/lib/words";
+import { countWords, localDay } from "@/lib/words";
 import { toPlainText } from "@/server/manuscript/yjs";
 import { openLive, settle } from "../editor/live";
 import { FakeProfile } from "./fake-browser";
@@ -132,7 +132,7 @@ describe("TextCounter", () => {
       seen.push(counter.stats.words);
     }
     // The steps did what they say: the pasted blocks came, went with the undo and came back.
-    expect(seen).toEqual([3, 3, 5, 95, 95, 95, 95, 95, 0, 0, 95, 84, 0]);
+    expect(seen).toEqual([3, 3, 5, 95, 95, 95, 95, 95, 95, 5, 95, 84, 0]);
   });
 });
 
@@ -183,12 +183,37 @@ describe("numbers of open drafts", () => {
     expect([sessions.unsavedWords("a"), sessions.today("book"), sessions.today(null)]).toEqual([1, 13, 33]);
   });
 
-  it("never lets deleted words lower today's number before the server does", async () => {
+  it("takes deleted words off today's number at once, but no more than were written in that book", async () => {
     addParagraph(server.doc, "four words are here");
+    server.today = { project: 6, all: 30 };
     const { doc } = await open("a");
     sessions.onCounts(() => {}, "book");
     removeParagraph(doc, 0);
-    expect([sessions.unsavedWords("a"), sessions.today("book")]).toEqual([-4, 0]);
+    expect([sessions.unsavedWords("a"), sessions.today("book"), sessions.today(null)]).toEqual([-4, 2, 26]);
+    server.today = { project: 3, all: 27 };
+    await wait(30_000);
+    expect([sessions.today("book"), sessions.today(null)]).toEqual([3, 27]);
+
+    addParagraph(doc, "old text that was here before");
+    server.today = { project: 3, all: 27 };
+    await wait(30_000);
+    removeParagraph(doc, 0);
+    expect([sessions.today("book"), sessions.today(null)]).toEqual([0, 24]);
+  });
+
+  it("goes by the stats after a chapter was deleted, unless a save was answered while they were read", async () => {
+    server.today = { project: 10, all: 30 };
+    await open("a");
+    sessions.onCounts(() => {}, "book");
+    await wait(5);
+    const day = localDay();
+    sessions.hearToday("book", { day, project: 4, all: 24 }, Date.now());
+    expect([sessions.today("book"), sessions.today(null)]).toEqual([4, 24]);
+    server.today = { project: 5, all: 25 };
+    const askedAt = Date.now();
+    await wait(30_000);
+    sessions.hearToday("book", { day, project: 4, all: 24 }, askedAt);
+    expect([sessions.today("book"), sessions.today(null)]).toEqual([5, 25]);
   });
 
   it("keeps counting in a draft opened without a connection", async () => {

@@ -1,8 +1,8 @@
 import { Extension } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { findMatches } from "@/lib/find";
+import { findMatches, replacementFor } from "@/lib/find";
 import type { SearchOptions } from "@/lib/types";
 import { replaceCommented } from "./comment";
 
@@ -13,8 +13,12 @@ declare module "@tiptap/core" {
       setSearch: (options: SearchOptions | null) => ReturnType;
       nextMatch: () => ReturnType;
       previousMatch: () => ReturnType;
+      /** Counts from 0. Goes to the last match when there are fewer. */
+      goToMatch: (index: number) => ReturnType;
       /** Replaces the current match and moves to the next one. */
       replaceCurrent: (text: string) => ReturnType;
+      /** Replaces every match, as one undo step. */
+      replaceAllMatches: (text: string) => ReturnType;
     };
   }
   interface Storage {
@@ -71,6 +75,13 @@ function build(doc: Node, options: SearchOptions, matches: Match[], index: numbe
   return { options, matches, index, found, decorations };
 }
 
+/** Returns where the new text ends. */
+function replaceMatch(tr: Transaction, { from, to }: Match, text: string, { matchCase }: SearchOptions): number {
+  const insert = replacementFor(tr.doc.textBetween(from, to), text, matchCase);
+  replaceCommented(tr, from, to, () => (insert ? tr.insertText(insert, from, to) : tr.delete(from, to)));
+  return from + insert.length;
+}
+
 export const SearchHighlight = Extension.create({
   name: "searchHighlight",
 
@@ -86,13 +97,13 @@ export const SearchHighlight = Extension.create({
   },
 
   addCommands() {
-    const step =
-      (by: number) =>
+    const goTo =
+      (choose: (index: number, count: number) => number) =>
       () =>
       ({ state, tr, dispatch }: { state: EditorState; tr: EditorState["tr"]; dispatch?: unknown }) => {
         const search = key.getState(state);
         if (!search?.matches.length) return false;
-        const index = (search.index + by + search.matches.length) % search.matches.length;
+        const index = choose(search.index, search.matches.length);
         if (dispatch) {
           tr.setMeta(key, { index } satisfies Meta);
           // The caret waits at the match. It is not selected, so typing cannot overwrite it.
@@ -107,19 +118,31 @@ export const SearchHighlight = Extension.create({
           if (dispatch) tr.setMeta(key, { options } satisfies Meta);
           return true;
         },
-      nextMatch: step(1),
-      previousMatch: step(-1),
+      nextMatch: goTo((index, count) => (index + 1) % count),
+      previousMatch: goTo((index, count) => (index - 1 + count) % count),
+      goToMatch: (to) => goTo((_, count) => Math.min(to, count - 1))(),
       replaceCurrent:
         (text) =>
         ({ state, tr, dispatch }) => {
           const search = key.getState(state);
           const match = search?.matches[search.index];
-          if (!match) return false;
+          if (!search || !match) return false;
           if (dispatch) {
-            const { from, to } = match;
-            replaceCommented(tr, from, to, () => (text ? tr.insertText(text, from, to) : tr.delete(from, to)));
-            tr.setMeta(key, { replacedTo: match.from + text.length } satisfies Meta);
+            const end = replaceMatch(tr, match, text, search.options);
+            tr.setMeta(key, { replacedTo: end } satisfies Meta);
             // Each replacement is its own undo step.
+            tr.setMeta("inputRule", true);
+          }
+          return true;
+        },
+      replaceAllMatches:
+        (text) =>
+        ({ state, tr, dispatch }) => {
+          const search = key.getState(state);
+          if (!search?.matches.length) return false;
+          if (dispatch) {
+            // From the last to the first, so that earlier positions stay true.
+            for (const match of search.matches.toReversed()) replaceMatch(tr, match, text, search.options);
             tr.setMeta("inputRule", true);
           }
           return true;

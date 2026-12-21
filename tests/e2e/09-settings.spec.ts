@@ -149,7 +149,7 @@ test("every section can be reached from its link, on a wide window and on a phon
   for (const each of [page, phone]) {
     await each.goto("/settings");
     const links = each.getByRole("navigation", { name: "Sections" }).filter({ visible: true }).getByRole("link");
-    await expect(links).toHaveText(["Appearance", "Writing", "Toolbar", "Shortcuts", "Writing checks", "Daily goal", "Backup", "Security"]);
+    await expect(links).toHaveText(["Appearance", "Writing", "Backup", "Toolbar", "Shortcuts", "Writing checks", "Daily goal", "Security"]);
     for (const name of await links.allInnerTexts()) {
       await links.filter({ hasText: new RegExp(`^${name}$`) }).click();
       const heading = each.getByRole("region", { name, exact: true }).getByRole("heading", { level: 2 });

@@ -105,7 +105,7 @@ const times = (row: { createdAt: Date; updatedAt: Date }) => ({
 });
 
 /** The images that exist, and the ones a file needs so far. */
-class Images {
+export class Images {
   readonly needed = new Set<string>();
   constructor(private existing: Set<string>) {}
   use = (id: string): boolean => {
@@ -158,14 +158,15 @@ async function goalRecords(tx: Tx, userId: string, projectId: string | null): Pr
   }));
 }
 
-async function writeBook(tx: Tx, zip: ZipFile, userId: string, project: typeof projects.$inferSelect, images: Images) {
+/** A book without its texts. */
+export async function bookRecord(tx: Tx, userId: string, project: typeof projects.$inferSelect, images: Images): Promise<In<typeof bookFile>> {
   const tree = await tx.select().from(nodes).where(eq(nodes.projectId, project.id)).orderBy(asc(nodes.position), asc(nodes.id));
   const days = await tx
     .select()
     .from(writingDays)
     .where(and(eq(writingDays.userId, userId), eq(writingDays.projectId, project.id)))
     .orderBy(asc(writingDays.day));
-  const book: In<typeof bookFile> = {
+  return {
     project: {
       ...times(project),
       id: project.id,
@@ -203,7 +204,10 @@ async function writeBook(tx: Tx, zip: ZipFile, userId: string, project: typeof p
     goals: await goalRecords(tx, userId, project.id),
     writingDays: days.map((row) => ({ day: row.day, added: row.wordsAdded, removed: row.wordsRemoved })),
   };
-  await zip.add(bookName(project.id), JSON.stringify(book));
+}
+
+async function writeBook(tx: Tx, zip: ZipFile, userId: string, project: typeof projects.$inferSelect, images: Images) {
+  await zip.add(bookName(project.id), JSON.stringify(await bookRecord(tx, userId, project, images)));
 
   const drafts = await tx
     .select({ id: documents.id })

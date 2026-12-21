@@ -10,6 +10,19 @@ const straight = (s: string) => s.replace(CURLY, (c) => ("\u2018\u2019\u201A\u20
 const wordBefore = (text: string, at: number) => WORD.test([...text.slice(Math.max(0, at - 2), at)].at(-1) ?? "");
 const wordAfter = (text: string, at: number) => WORD.test([...text.slice(at, at + 2)][0] ?? "");
 
+/**
+ * What takes the place of a found text. With "Match case" off it keeps the capitals: "The" stays a capitalised word and
+ * "THE" stays in capitals.
+ */
+export function replacementFor(found: string, replacement: string, matchCase: boolean): string {
+  if (matchCase) return replacement;
+  const capitals = found.match(/\p{Lu}/gu)?.length ?? 0;
+  if (capitals > 1 && !/\p{Ll}/u.test(found)) return replacement.toUpperCase();
+  // Past an opening quote or bracket, but not past a number: "3 Cats" does not start with a capital.
+  if (!/^[^\p{L}\p{N}]*\p{Lu}/u.test(found)) return replacement;
+  return replacement.replace(/^[^\p{L}\p{N}]*\p{L}/u, (start) => start.toUpperCase());
+}
+
 /** Folds one character at a time. Each folded unit remembers the source span it came from. */
 function foldByCharacter(text: string, fold: (s: string) => string) {
   let hay = "";

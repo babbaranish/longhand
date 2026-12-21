@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { insideOf, moveNode, neighbourOf, newChapterParent, placeNode, putBack, removeNode, startNode } from "@/components/workspace/tree-updates";
+import { insideOf, moveNode, neighbourOf, newChapterParent, newChapterPlace, placeNode, putBack, removeNode, startNode } from "@/components/workspace/tree-updates";
 import { flatten, plotsOf } from "@/lib/tree";
 import type { TreeNode } from "@/lib/types";
 import { BOOK, node } from "./book";
@@ -83,6 +83,19 @@ describe("choosing what to open", () => {
     const tree = [node("act", "act", 0), node("in", "chapter", 0, "act"), node("idea", "plot", 5)];
     expect(newChapterParent(tree, "in")).toBe("act");
     expect(newChapterParent(tree, null)).toBe("act");
+  });
+
+  it("adds a new chapter below the open one, or below the one the open scene is in", () => {
+    const tree = [
+      node("part", "part", 0), node("one", "chapter", 0, "part"), node("scene", "scene", 0, "one"), node("two", "chapter", 1, "part"),
+      node("last", "chapter", 1),
+    ];
+    expect(newChapterPlace(tree, "one")).toEqual({ parentId: "part", index: 1 });
+    expect(newChapterPlace(tree, "scene")).toEqual({ parentId: "part", index: 1 });
+    expect(newChapterPlace(tree, "last")).toEqual({ parentId: null, index: 2 });
+    expect(newChapterPlace(tree, "part")).toEqual({ parentId: "part" });
+    expect(newChapterPlace(BOOK, "epigraph")).toEqual({ parentId: "light" });
+    expect(newChapterPlace(BOOK, null)).toEqual({ parentId: "light" });
   });
 
   it("never opens an act or a plot point by itself", () => {

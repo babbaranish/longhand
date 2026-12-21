@@ -6,7 +6,20 @@ import { readableDate, readableSize, transferText } from "./drive";
 
 const ICON = { running: CloudUpload, done: Check, failed: CircleAlert };
 
-export function TransferRow({ transfer, busy, onRetry }: { transfer: Transfer; busy: boolean; onRetry: () => void }) {
+export function TransferRow({
+  transfer,
+  busy,
+  onRetry,
+  onRestore,
+  restoring,
+}: {
+  transfer: Transfer;
+  busy: boolean;
+  onRetry: () => void;
+  /** only for a copy that can be brought back from here */
+  onRestore?: () => void;
+  restoring?: boolean;
+}) {
   const { status, bytesTotal, bytesDone, fileName } = transfer;
   const Icon = ICON[status];
   const sending = status === "running" && bytesTotal !== null;
@@ -27,12 +40,19 @@ export function TransferRow({ transfer, busy, onRetry }: { transfer: Transfer; b
             {transferText(transfer)}
           </span>
           <span className="text-ink-soft">
+            {transfer.auto && "Automatic, "}
             {sending ? `${readableSize(bytesDone)} of ${readableSize(bytesTotal)}` : readableDate(transfer.finishedAt ?? transfer.createdAt)}
           </span>
         </div>
         {status === "failed" && (
           <Button variant="outline" size="sm" className="pointer-coarse:h-11" disabled={busy} onClick={onRetry}>
             Retry
+            <span className="sr-only">: {fileName}</span>
+          </Button>
+        )}
+        {status === "done" && onRestore && (
+          <Button variant="outline" size="sm" className="pointer-coarse:h-11" busy={restoring} disabled={busy} onClick={onRestore}>
+            Restore
             <span className="sr-only">: {fileName}</span>
           </Button>
         )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CircleDashed, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Check, CircleDashed, CloudOff, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import type { SaveInfo } from "@/lib/save-info";
 import { Button } from "./Button";
@@ -24,17 +24,23 @@ function Icon({ phase, warning }: SaveInfo) {
   return phase === "saved" ? <Check {...icon} /> : null;
 }
 
-/** Says how far the latest change has come. The words keep their room, so nothing beside them moves. */
-export function SaveStatus({ info, className }: { info: SaveInfo; className?: string }) {
+/** A draft that can't be sent now but is stored here says so, see lib/manuscript/session.ts. Any other failure is a real one. */
+export const isKept = ({ phase, error }: SaveInfo) => phase === "failed" && !!error?.includes("Your words are kept in this browser");
+
+/**
+ * Says how far the latest change has come. The words keep their room, so nothing beside them moves. `kept`: it has not
+ * reached the server, but only because that is out of reach, and this browser has it. Nothing is wrong with that.
+ */
+export function SaveStatus({ info, kept = false, className }: { info: SaveInfo; kept?: boolean; className?: string }) {
   const { phase, savedAt, manual, error, warning, onRetry } = info;
   const failed = phase === "failed";
   const reason = failed ? error : warning;
-  const says = words(info);
+  const says = kept ? "Offline, kept in this browser" : words(info);
   // Ordinary saving is silent: it happens every few seconds.
   const spoken = failed ? `${says}. ${error ?? ""}`.trim() : phase === "saved" && manual ? says : "";
   return (
-    <div className={cx("flex min-h-7 min-w-0 items-center gap-1.5 text-xs", failed ? "text-danger" : "text-ink-soft", className)}>
-      <span className="flex w-3.5 shrink-0"><Icon {...info} /></span>
+    <div className={cx("flex min-h-7 min-w-0 items-center gap-1.5 text-xs", failed && !kept ? "text-danger" : "text-ink-soft", className)}>
+      <span className="flex w-3.5 shrink-0">{kept ? <CloudOff {...icon} /> : <Icon {...info} />}</span>
       <span className="grid shrink-0 whitespace-nowrap *:col-start-1 *:row-start-1">
         {!failed && <span aria-hidden="true" className="invisible">{WIDEST}</span>}
         <span>{says}</span>

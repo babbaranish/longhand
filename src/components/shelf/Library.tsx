@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition,
-  type ComponentType, type MouseEvent,
+  type ComponentType, type CSSProperties, type MouseEvent,
 } from "react";
 import { newest, onDetailsSaved } from "@/components/details/details-saved";
 import { Button, IconButton, Input, Select, useToast } from "@/components/ui";
@@ -20,7 +20,7 @@ import { Shelf } from "./Shelf";
 import { StatusDialog } from "./StatusDialog";
 import styles from "./shelf.module.css";
 
-type Importer = ComponentType<{ open: boolean; onClose: () => void; onDone: (projectIds: string[]) => void }>;
+type Importer = ComponentType<{ open: boolean; onClose: () => void; onDone: (projectIds: string[], summary?: string) => void }>;
 
 const NOTES = {
   archived: {
@@ -202,13 +202,11 @@ export function Library({ projects, progress }: { projects: Project[]; progress:
     }
   }
 
-  function onImported(ids: string[]) {
+  function onImported(ids: string[], summary?: string) {
     setImporter((i) => ({ ...i, open: false }));
     startRefresh(() => router.refresh());
-    if (ids.length > 0) {
-      const open = { label: "Open", run: () => router.push(`/projects/${ids[0]}`) };
-      toast(`Imported ${counted(ids.length, "book")}.`, ids.length === 1 ? { action: open } : undefined);
-    }
+    const open = { label: "Open", run: () => router.push(`/projects/${ids[0]}`) };
+    if (summary) toast(summary, ids.length === 1 ? { action: open } : undefined);
   }
 
   function chooseGroup(event: MouseEvent, next: BookGroup) {
@@ -231,7 +229,7 @@ export function Library({ projects, progress }: { projects: Project[]; progress:
             Settings
           </Link>
           <div className="flex gap-2 max-sm:w-full max-sm:*:flex-1">
-            <Button variant="outline" busy={loadingImport} onClick={onImport}>Import a book</Button>
+            <Button variant="outline" busy={loadingImport} onClick={onImport}>Import or restore</Button>
             <Button id="new-book" onClick={startBook}>
               <Plus size={18} strokeWidth={1.75} aria-hidden="true" />
               New book
@@ -240,7 +238,7 @@ export function Library({ projects, progress }: { projects: Project[]; progress:
         </div>
         <p className="mt-6 max-w-[60ch] text-xl leading-snug text-pretty tabular-nums md:mt-8">
           {books.length === 0
-            ? "Your library is ready. Start a new book, or import one you have already begun."
+            ? "Your library is ready. Start a new book, import one you have already begun, or restore a backup."
             : view === "archived" || view === "deleted"
               ? NOTES[view][group.length ? "some" : "none"]
               : progress}
@@ -313,7 +311,8 @@ export function Library({ projects, progress }: { projects: Project[]; progress:
 
       <div className="flex flex-1 flex-col" aria-busy={refreshing}>
         {noBooks ? (
-          <div className={`${styles.case} mt-6 flex-1 md:mt-0`}>
+          // As wide as one novel, for the sizes that Shelf works out from its books.
+          <div className={`${styles.case} mt-6 flex-1 md:mt-0`} style={{ "--row": 34, "--count": 1 } as CSSProperties}>
             <div className={styles.gutter}>
               <div className={styles.books}>
                 <div className={`${styles.book} ${styles.firstSlot}`}>
@@ -325,6 +324,10 @@ export function Library({ projects, progress }: { projects: Project[]; progress:
                     </span>
                   </button>
                 </div>
+              </div>
+              <div className="grid justify-items-center gap-3 py-6 text-center">
+                <p className="text-sm text-ink-soft">Did you save a backup, here or on another computer?</p>
+                <Button variant="outline" busy={loadingImport} onClick={onImport}>Restore a backup</Button>
               </div>
             </div>
           </div>

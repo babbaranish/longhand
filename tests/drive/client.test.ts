@@ -8,8 +8,9 @@ vi.mock("@/server/env", () => ({ env: () => ({ DATA_DIR: dir, AUTH_SECRET: "only
 
 import { checkFolder, DriveError, listFolder, startUpload, upload } from "@/server/drive/client";
 import { download } from "@/server/drive/files";
+import { SCRIPT_VERSION } from "@/server/drive/script";
 import { lockSecret, newSecret, unlockSecret } from "@/server/drive/secret";
-import { FakeGoogle, html, SCRIPT_URL, sha256 } from "./google";
+import { FakeGoogle, html, NO_SCOPE, refusal, SCRIPT_URL, sha256 } from "./google";
 
 const access = { scriptUrl: SCRIPT_URL, secret: "right-secret" };
 const waits: number[] = [];
@@ -29,7 +30,7 @@ afterEach(async () => {
 
 describe("asking the script", () => {
   it("follows the redirect without sending the password along", async () => {
-    expect(await checkFolder(access)).toMatchObject({ folder: "Novel backups", sharing: "PRIVATE" });
+    expect(await checkFolder(access)).toEqual({ folder: "Novel backups", sharing: "PRIVATE", account: "writer@example.test" });
     expect(google.requests.map(({ method, url }) => [method, new URL(url).host])).toEqual([
       ["POST", "script.google.com"],
       ["GET", "script.googleusercontent.com"],
@@ -49,6 +50,9 @@ describe("asking the script", () => {
     ["redirects without end", () => redirect("https://script.googleusercontent.com/again"), "did not answer the way"],
     ["JSON that is not ours", () => Response.json({ hello: 1 }), "did not answer the way"],
     ["another version of the script", () => Response.json({ ok: true, version: 99 }), "newer version"],
+    ["the first script", () => Response.json({ ok: true, version: 1, folder: "a", sharing: "PRIVATE" }), "Copy the script again"],
+    ["a refusal by the first script", () => Response.json({ ok: false, error: "drive", status: 403 }), "Copy the script again"],
+    ["an upload that would go elsewhere", () => Response.json({ ok: true, version: SCRIPT_VERSION, folder: "a", sharing: "PRIVATE", account: "", session: "https://evil.example/" }), "did not answer the way"],
     ["an answer without an end", () => new Response(Buffer.alloc(17 * 1024 * 1024, 32)), "did not answer the way"],
     ["a busy Google", () => html("busy", 503), "busy"],
     ["no connection", () => { throw new TypeError(`fetch failed ${SCRIPT_URL}`); }, "can't be reached"],
@@ -59,6 +63,28 @@ describe("asking the script", () => {
     expect((error as Error).message).toContain(words);
     expect((error as Error).message).not.toContain("AKfycb");
     expect(google.requests.length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("checking that files can be saved", () => {
+  it.each([
+    [NO_SCOPE, "allowAccess"],
+    [refusal(403, "accessNotConfigured"), "Drive API is not turned on"],
+    [refusal(403, "storageQuotaExceeded"), "storage is full"],
+    [refusal(403, "insufficientFilePermissions"), "may not add files"],
+    [refusal(403, "dailyLimitExceeded"), "tomorrow"],
+    [refusal(404, "notFound"), "can't find the folder"],
+    [refusal(400, "badRequest"), "(error 400)"],
+  ])("fails with what to do: %j", async (refused, words) => {
+    google.refuseUploads = refused;
+    await expect(checkFolder(access)).rejects.toThrow(words);
+  });
+
+  it("calls only a busy Google worth another try", async () => {
+    google.refuseUploads = refusal(403, "userRateLimitExceeded");
+    await expect(checkFolder(access)).rejects.toMatchObject({ retry: true, message: expect.stringContaining("busy") });
+    google.refuseUploads = NO_SCOPE;
+    await expect(checkFolder(access)).rejects.toMatchObject({ retry: false });
   });
 });
 
@@ -143,7 +169,7 @@ describe("uploading", () => {
   });
 
   it("sends nothing to an address that is not Google's", async () => {
-    google.deploy("function doGet() {} function doPost() { return { text: JSON.stringify({ ok: true, version: 1, session: 'https://evil.example/upload/drive/v3/files' }) }; }");
+    google.deploy(`function doGet() {} function doPost() { return { text: JSON.stringify({ ok: true, version: ${SCRIPT_VERSION}, session: 'https://evil.example/upload/drive/v3/files' }) }; }`);
     await expect(send()).rejects.toThrow("did not answer the way");
     expect(google.requests.some(({ url }) => url.includes("evil"))).toBe(false);
   });
@@ -174,7 +200,7 @@ describe("fetching a file", () => {
       if (url.host !== "script.googleusercontent.com") return undefined;
       if (++asked > 5) throw new Error("asked without end");
       const first = asked === 1;
-      return Response.json({ ok: true, version: 1, name: "a.txt", mimeType: "text/plain", data: first ? "eHh4eA==" : "", next: 4, size: 8, sha256: null });
+      return Response.json({ ok: true, version: SCRIPT_VERSION, name: "a.txt", mimeType: "text/plain", data: first ? "eHh4eA==" : "", next: 4, size: 8, sha256: null });
     };
     await expect(download(access, "file_00000001", waiting)).rejects.toThrow("did not arrive in one piece");
     expect(asked).toBe(2);
@@ -185,7 +211,7 @@ describe("fetching a file", () => {
     const whole = google.add("a.txt", Buffer.from("text"));
     google.intercept = (url) =>
       url.host === "script.googleusercontent.com"
-        ? Response.json({ ok: true, version: 1, name: "a.txt", mimeType: "text/plain", data: "eHh4eA==", next: null, size: 4, sha256: sha256(whole.bytes) })
+        ? Response.json({ ok: true, version: SCRIPT_VERSION, name: "a.txt", mimeType: "text/plain", data: "eHh4eA==", next: null, size: 4, sha256: sha256(whole.bytes) })
         : undefined;
     await expect(download(access, whole.id, waiting)).rejects.toThrow("did not arrive in one piece");
 
@@ -204,7 +230,7 @@ describe("fetching a file", () => {
 });
 
 it("lists every page", async () => {
-  const page = (files: object[], nextPageToken?: string) => Response.json({ ok: true, version: 1, files, nextPageToken });
+  const page = (files: object[], nextPageToken?: string) => Response.json({ ok: true, version: SCRIPT_VERSION, files, nextPageToken });
   const file = { id: "file_00000001", name: "a", mimeType: "text/plain", modifiedTime: "2026-12-20T14:05:00.000Z" };
   let count = 0;
   google.intercept = () => (++count === 1 ? page([file], "more") : page([file]));

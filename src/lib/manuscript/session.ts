@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { ApiError } from "@/lib/api";
+import { NOBODY } from "@/lib/editor/blank";
 import { IDLE, type SaveInfo, type SavePhase } from "@/lib/save-info";
 import type { SyncRequest, SyncResponse } from "@/lib/types";
 import { localDay } from "@/lib/words";
@@ -214,10 +215,14 @@ class Session {
     return plainText(this.doc) + commentsText(this.doc);
   }
 
+  /** Somebody wrote what is loaded here. The blank paragraph every chapter starts with is from nobody. */
+  private get written() {
+    return [...this.doc.store.clients.keys()].some((client) => client !== NOBODY);
+  }
+
   /** Nothing was ever written here, which is not the same as text that was deleted again. */
   get empty() {
-    const hasText = Y.encodeStateVector(this.doc).length > 1 || this.doc.store.pendingStructs !== null;
-    return !hasText && this.marks.length === 0;
+    return !this.written && this.doc.store.pendingStructs === null && this.marks.length === 0;
   }
 
   /** The writer has chosen to let go of the text the server won't take. */
@@ -359,8 +364,9 @@ class Session {
       this.marks = [];
       this.onSaved();
     }
-    const hasText = Y.encodeStateVector(this.doc).length > 1;
-    this.ready ||= this.localSettled && (hasText || this.engine.answered);
+    // Without the server, an empty page could be one that was written elsewhere. Text that still waits for an earlier part
+    // (pendingStructs) can't be shown, so it does not count here.
+    this.ready ||= this.localSettled && (this.written || this.engine.answered);
     const save = this.describeSave();
     const next = { ...this.view, ...this.describe(), save: same(save, this.view.save) ? this.view.save : save };
     if (!same(next, this.view)) {
@@ -458,11 +464,26 @@ export class Sessions {
   today(projectId: string | null): number | null {
     const heard = this.days.get(projectId);
     if (!heard) return null;
-    let words = heard.day !== localDay() ? 0 : projectId === null ? heard.all : heard.project;
-    for (const session of this.live.values()) {
-      if (projectId === null || session.projectId === projectId) words += Math.max(0, session.unsavedWords);
+    const day = localDay();
+    let words = heard.day !== day ? 0 : projectId === null ? heard.all : heard.project;
+    const unsaved = new Map<string | null, number>();
+    for (const { projectId: book, unsavedWords } of this.live.values()) {
+      if (projectId === null || book === projectId) unsaved.set(book, (unsaved.get(book) ?? 0) + unsavedWords);
+    }
+    for (const [book, change] of unsaved) {
+      // As on the server: deleting takes a book's own words of today away again, and no more than those.
+      const own = book === null ? undefined : this.days.get(book);
+      words += Math.max(change, own?.day === day ? -own.project : 0);
     }
     return words;
+  }
+
+  /** What the writing stats said, asked for at `askedAt`. They also know of deleted chapters, which no save tells. */
+  hearToday(projectId: string, today: Pick<DayReport, "day" | "project" | "all">, askedAt: number) {
+    const report = { ...today, askedAt, heardAt: Date.now(), savedAt: "" };
+    this.hear(null, report);
+    this.hear(projectId, report);
+    this.countListeners.forEach((listener) => listener());
   }
 
   /**

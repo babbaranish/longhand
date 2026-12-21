@@ -7,11 +7,20 @@ import { api, ApiError } from "@/lib/api";
 import { fileKind, type Manuscript, readManuscript, UnsupportedFile } from "@/lib/import/read";
 import { discardUpload, type Upload, uploadBackup } from "@/lib/import/upload";
 import { MAX_MANUSCRIPT_BYTES } from "@/lib/import-limits";
-import type { ImportPreview, ManuscriptImport, Project } from "@/lib/types";
-import { type BackupChoice, BackupStep } from "./import-backup";
+import type { ImportChoices, ImportPreview, ImportResult, ManuscriptImport, Project } from "@/lib/types";
+import { BackupStep } from "./import-backup";
 import { ManuscriptStep } from "./import-manuscript";
-import { focusOnMount, Problem, StepButtons, StepTitle } from "./import-parts";
+import { alsoText, focusOnMount, Problem, restoredText, shelfText, StepButtons, StepTitle } from "./import-parts";
 
+/** What was added, for the last step and for the page behind the dialog. */
+interface Added {
+  ids: string[];
+  heading: string;
+  also: string | null;
+  summary: string;
+  /** settings or dictionary words changed */
+  settings: boolean;
+}
 type Initial = { importId: string } | { file: File };
 type Step =
   | { at: "choose" }
@@ -20,40 +29,43 @@ type Step =
   | { at: "opening" }
   | { at: "backup"; preview: ImportPreview }
   | { at: "manuscript"; manuscript: Manuscript; fileName: string }
-  | { at: "done"; ids: string[]; title: string | null };
+  | { at: "done"; added: Added };
 
 /**
  * Adds books from a file. onDone comes when the writer leaves the result, so the parent can close the dialog there.
+ * `summary` says what was added, in full sentences.
  * Closing while a file is being uploaded asks first.
  */
 export function ImportDialog({ open, onClose, onDone, initial }: {
   open: boolean;
   onClose: () => void;
-  onDone: (projectIds: string[]) => void;
+  onDone: (projectIds: string[], summary?: string) => void;
   initial?: Initial;
 }) {
   const [uploading, setUploading] = useState(false);
   const [asking, setAsking] = useState(false);
   /** An upload on the server that nothing was made of yet. */
   const leftover = useRef<string | null>(null);
-  const done = useRef<string[] | null>(null);
+  const done = useRef<Added | null>(null);
 
-  function leave() {
+  function leave(opening = false) {
     if (leftover.current) discardUpload(leftover.current);
     leftover.current = null;
-    const ids = done.current;
+    const added = done.current;
     done.current = null;
     setAsking(false);
     setUploading(false);
-    if (ids) onDone(ids);
+    if (added) onDone(added.ids, added.summary);
     onClose();
+    // The settings page keeps a copy of every setting, and its next change would write the old dictionary back.
+    if (added?.settings && !opening && window.location.pathname === "/settings") window.location.reload();
   }
 
   return (
     <>
       <Dialog
         open={open && !(asking && uploading)}
-        title="Import"
+        title="Import or restore"
         onClose={() => {
           if (!open) return;
           // The dialog has closed by now. The upload goes on behind the question.
@@ -66,9 +78,9 @@ export function ImportDialog({ open, onClose, onDone, initial }: {
             initial={initial}
             onUploading={setUploading}
             onUpload={(id) => (leftover.current = id)}
-            onAdded={(ids) => {
+            onAdded={(added) => {
               leftover.current = null;
-              done.current = ids;
+              done.current = added;
             }}
             onLeave={leave}
           />
@@ -80,7 +92,7 @@ export function ImportDialog({ open, onClose, onDone, initial }: {
         title="Stop the upload?"
         footer={
           <>
-            <Button variant="quiet" onClick={leave}>Stop uploading</Button>
+            <Button variant="quiet" onClick={() => leave()}>Stop uploading</Button>
             <Button onClick={() => setAsking(false)}>Keep uploading</Button>
           </>
         }
@@ -91,14 +103,17 @@ export function ImportDialog({ open, onClose, onDone, initial }: {
   );
 }
 
+/** The server found something wrong with the file itself. Sending it again would not help. */
+const isDamaged = (caught: unknown) => caught instanceof ApiError && caught.code === "invalid";
+
 const UNSURE = "The connection dropped while this was being added. Look on your shelf first: if the book is not there, try again.";
 
 function ImportSteps({ initial, onUploading, onUpload, onAdded, onLeave }: {
   initial?: Initial;
   onUploading: (uploading: boolean) => void;
   onUpload: (id: string | null) => void;
-  onAdded: (ids: string[]) => void;
-  onLeave: () => void;
+  onAdded: (added: Added) => void;
+  onLeave: (opening?: boolean) => void;
 }) {
   const [step, setStep] = useState<Step>({ at: initial ? "reading" : "choose" });
   const [error, setError] = useState<string | null>(null);
@@ -122,11 +137,16 @@ function ImportSteps({ initial, onUploading, onUpload, onAdded, onLeave }: {
       setStep(next);
     } catch (caught) {
       if (signal.aborted) return;
-      setError((caught as Error).message);
-      setCanRetry(!(caught instanceof UnsupportedFile));
-      setStep({ at: "choose" });
+      refuse(caught);
     }
     onUploading(false);
+  }
+
+  function refuse(caught: unknown) {
+    const { message } = caught as Error;
+    setError(isDamaged(caught) ? `${message} Your books here are not changed. Try an older backup.` : message);
+    setCanRetry(!(caught instanceof UnsupportedFile || isDamaged(caught)));
+    setStep({ at: "choose" });
   }
 
   const preview = async (id: string, signal: AbortSignal): Promise<Step> => {
@@ -209,32 +229,46 @@ function ImportSteps({ initial, onUploading, onUpload, onAdded, onLeave }: {
   }, [uploading]);
 
   /** The writer's choices stay on the page while this runs and when it fails. */
-  async function add(send: () => Promise<{ ids: string[]; title: string | null }>) {
+  async function add(send: () => Promise<Added>) {
     setAdding(true);
     setError(null);
     try {
-      const { ids, title } = await send();
-      onAdded(ids);
+      const added = await send();
+      onAdded(added);
       // Closed while the server was still adding: the parent hears of it now.
       if (!here.current) onLeave();
-      setStep({ at: "done", ids, title });
+      setStep({ at: "done", added });
     } catch (caught) {
-      setError(caught instanceof ApiError && caught.code === "offline" ? UNSURE : (caught as Error).message);
+      if (step.at === "backup" && isDamaged(caught)) refuse(caught);
+      else setError(caught instanceof ApiError && caught.code === "offline" ? UNSURE : (caught as Error).message);
     }
     setAdding(false);
   }
 
-  const addBackup = (from: ImportPreview, choice: BackupChoice) =>
+  const addBackup = (from: ImportPreview, choice: ImportChoices) =>
     add(async () => {
       // Closing now must not clear away the file the server is reading.
       onUpload(null);
-      const { projectIds } = await api<{ projectIds: string[] }>(`/api/imports/${from.id}/confirm`, { body: choice }).catch((caught) => {
+      const result = await api<ImportResult>(`/api/imports/${from.id}/confirm`, { body: choice }).catch((caught) => {
         onUpload(from.id);
         throw caught;
       });
       upload.current = { id: null, received: 0 };
-      const added = from.books.filter((book) => choice.books.some((one) => one.sourceId === book.sourceId && one.mode !== "skip"));
-      return { ids: projectIds, title: added.length === 1 ? added[0].title : null };
+      if (result.theme) {
+        // As SavedTheme does: seen at once, and saved once more for the cookie that the first paint needs.
+        document.documentElement.dataset.theme = result.theme;
+        api("/api/preferences", { method: "PATCH", body: { theme: result.theme } }).catch(() => {});
+      }
+      const { books } = result;
+      const only = books.length === 1 ? books[0] : null;
+      const summary = restoredText(result);
+      return {
+        ids: result.projectIds,
+        heading: only ? `“${only.title}” is ${only.archived ? "archived" : "on your shelf"}` : (shelfText(books) ?? "Done"),
+        also: books.length > 0 ? alsoText(result) : summary,
+        summary,
+        settings: result.settings || result.dictionaryWords > 0,
+      };
     });
 
   const addManuscript = (book: ManuscriptImport) =>
@@ -242,12 +276,13 @@ function ImportSteps({ initial, onUploading, onUpload, onAdded, onLeave }: {
       const body = new Blob([JSON.stringify(book)], { type: "application/json" });
       if (body.size > MAX_MANUSCRIPT_BYTES) throw new Error("This book is too large to add in one go. Split the file in two and add each half.");
       const project = await api<Project>("/api/imports/manuscript", { body });
-      return { ids: [project.id], title: project.title };
+      const heading = `“${project.title}” is on your shelf`;
+      return { ids: [project.id], heading, also: null, summary: `${heading}.`, settings: false };
     });
 
   switch (step.at) {
     case "choose":
-      return <ChooseFile file={file} error={error} onChoose={choose} onRetry={canRetry ? retry : undefined} />;
+      return <ChooseFile file={file} error={error} onChoose={choose} onRetry={canRetry ? retry : undefined} onCancel={() => onLeave()} />;
     case "reading":
     case "opening":
       return (
@@ -279,7 +314,16 @@ function ImportSteps({ initial, onUploading, onUpload, onAdded, onLeave }: {
         </>
       );
     case "backup":
-      return <BackupStep preview={step.preview} busy={adding} error={error} onAdd={(choice) => void addBackup(step.preview, choice)} onBack={back} />;
+      return (
+        <BackupStep
+          preview={step.preview}
+          busy={adding}
+          error={error}
+          onAdd={(choice) => void addBackup(step.preview, choice)}
+          onBack={back}
+          onCancel={() => onLeave()}
+        />
+      );
     case "manuscript":
       return (
         <ManuscriptStep
@@ -289,22 +333,22 @@ function ImportSteps({ initial, onUploading, onUpload, onAdded, onLeave }: {
           error={error}
           onAdd={(book) => void addManuscript(book)}
           onBack={back}
+          onCancel={() => onLeave()}
         />
       );
     case "done": {
-      const { ids, title } = step;
+      const { ids, heading, also } = step.added;
       const opens = ids.length === 1 ? ids[0] : null;
       return (
         <>
-          <StepTitle>
-            {title !== null && opens ? `“${title}” is on your shelf` : ids.length > 0 ? `${ids.length} books are on your shelf` : "The characters and notes were added"}
-          </StepTitle>
+          <StepTitle>{heading}</StepTitle>
+          {also && <p className="text-sm">{also}</p>}
           <StepButtons>
-            <Button variant={opens ? "quiet" : "primary"} onClick={onLeave}>Done</Button>
+            <Button variant={opens ? "quiet" : "primary"} onClick={() => onLeave()}>Done</Button>
             {opens && (
               <Link
                 href={`/projects/${opens}`}
-                onClick={onLeave}
+                onClick={() => onLeave(true)}
                 className="inline-flex h-9 items-center rounded-sm bg-green px-3.5 text-sm font-medium text-green-ink hover:bg-green/90 touch:h-11"
               >
                 Open the book
@@ -317,7 +361,13 @@ function ImportSteps({ initial, onUploading, onUpload, onAdded, onLeave }: {
   }
 }
 
-function ChooseFile({ file, error, onChoose, onRetry }: { file: File | null; error: string | null; onChoose: (file: File) => void; onRetry?: () => void }) {
+function ChooseFile({ file, error, onChoose, onRetry, onCancel }: {
+  file: File | null;
+  error: string | null;
+  onChoose: (file: File) => void;
+  onRetry?: () => void;
+  onCancel: () => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const dragged = (inside: boolean) => (event: DragEvent) => {
@@ -343,7 +393,7 @@ function ChooseFile({ file, error, onChoose, onRetry }: { file: File | null; err
         <div className="flex flex-wrap justify-center gap-2">
           {error && onRetry && <Button ref={focusOnMount} onClick={onRetry}>Try again</Button>}
           <Button ref={error && onRetry ? undefined : focusOnMount} variant={error && onRetry ? "outline" : "primary"} onClick={() => input.current?.click()}>
-            {file ? "Choose another file" : "Choose a file"}
+            {file || error ? "Choose another file" : "Choose a file"}
           </Button>
         </div>
         <p className="text-sm text-ink-soft">{over ? "Drop the file here." : "Or drop one here. Use .longhand, .docx, .md or .txt."}</p>
@@ -360,6 +410,7 @@ function ChooseFile({ file, error, onChoose, onRetry }: { file: File | null; err
           if (chosen) onChoose(chosen);
         }}
       />
+      <StepButtons><Button variant="quiet" onClick={onCancel}>Cancel</Button></StepButtons>
     </div>
   );
 }

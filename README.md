@@ -20,10 +20,10 @@ A private place to write novels. It runs on your own computer, for one writer. Y
 - **Characters and notes,** each with its own profile page, linked to the chapters they belong to.
 - **Search and replace** across the whole book.
 - **Writing checks.** Spelling, grammar and repeated words are underlined while you write. Click an underlined word to see suggestions. The checks panel also shows long sentences. Everything is checked on your own device, and your text only changes when you choose a suggestion.
-- **Goals and live word counts.** Daily, weekly, monthly, chapter, book and milestone goals, with streaks. The counts change while you type.
+- **Goals and live word counts.** Daily, weekly, monthly, chapter, book and milestone goals, with streaks. The counts change while you type, and words you delete are taken off again.
 - **Import** Word (.docx), Markdown (.md), text (.txt) and Longhand files. You see what is in a file before anything is added.
 - **Export** to Word, to a typeset 6 by 9 inch PDF, and to plain text.
-- **Backup to Google Drive,** if you want it, in a folder of your own. [How to set it up](docs/GOOGLE-DRIVE.md).
+- **Backup to Google Drive,** if you want it, in a folder of your own, by hand or automatically. [How to set it up](docs/GOOGLE-DRIVE.md).
 - **Works on a phone and a tablet,** with a layout made for each, over a private network.
 
 ![A shelf with several books, their spines as thick as their word counts](docs/images/shelf-light.png)
@@ -81,7 +81,7 @@ None of that helps when the disk breaks, so **make backups**:
 
 - **With Docker** you make them yourself, with [a few commands](docs/RUN-LOCALLY.md#back-up-with-docker). They are not encrypted.
 - **On a Mac without Docker** they are [encrypted and made every day](docs/RUN-LOCALLY.md#daily-backup-on-a-mac), once you turn that on.
-- **Both ways,** Settings can also give you one file with all your books, or save it in [your Google Drive](docs/GOOGLE-DRIVE.md). You press the button yourself, and these files are not encrypted.
+- **Both ways,** Settings can also give you one file with all your books, or save it in [your Google Drive](docs/GOOGLE-DRIVE.md). Copies to Google Drive can also be made by themselves, from every 6 hours to once a week. These files are not encrypted.
 
 ## Security and privacy
 

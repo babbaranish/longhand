@@ -4,6 +4,7 @@ import { test as base, expect, type APIRequestContext, type Browser, type Browse
 import * as Y from "yjs";
 import { fromBase64, toBase64 } from "@/lib/base64";
 import { DEFAULT_PREFERENCES, YJS_FIELD, type DocumentState, type Entry, type Goal, type Project, type TreeNode } from "@/lib/types";
+import { plainText } from "@/lib/manuscript/plain-text";
 import { localDay } from "@/lib/words";
 import { ORIGIN, SETUP_CODE, WORK_DIR } from "./env";
 
@@ -176,7 +177,10 @@ export class Api {
     const doc = await this.document(nodeId);
     const before = Y.encodeStateVector(doc);
     doc.transact(() => {
-      doc.getXmlFragment(YJS_FIELD).push(paragraphs.map((text) => {
+      const text = doc.getXmlFragment(YJS_FIELD);
+      // Someone who writes in a new chapter writes in its blank paragraph, not after it.
+      if (!plainText(doc)) text.delete(0, text.length);
+      text.push(paragraphs.map((text) => {
         const paragraph = new Y.XmlElement("paragraph");
         paragraph.insert(0, [new Y.XmlText(text)]);
         return paragraph;

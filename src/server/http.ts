@@ -50,9 +50,15 @@ export function withUser<P = Record<string, never>>(
       // Name and code only: messages and stacks can carry manuscript text or SQL parameters.
       const e = error as { name?: string; code?: string };
       console.error("api error", new URL(request.url).pathname, e?.name, e?.code);
-      return errorResponse("server", "Something went wrong on the server. Your text is still saved in this browser.");
+      return errorResponse("server", "Something went wrong on the server. What you wrote in a chapter is still in this browser.");
     }
   };
+}
+
+/** `getTimezoneOffset` of the writer's browser, or undefined when it was not sent or makes no sense. */
+export function utcOffset(request: Request): number | undefined {
+  const sent = request.headers.get("x-utc-offset");
+  return sent && /^-?\d{1,3}$/.test(sent) ? Number(sent) : undefined;
 }
 
 /** Reads a JSON body with a hard byte limit, then validates it. */

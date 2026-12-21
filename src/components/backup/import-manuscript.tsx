@@ -9,16 +9,17 @@ import { MAX_MANUSCRIPT_CHAPTERS } from "@/lib/import-limits";
 import type { ManuscriptImport } from "@/lib/types";
 import { choiceRow, Problem, StepButtons, StepTitle } from "./import-parts";
 
-const FOUND_BY = { headings: "headings", lines: "lines such as “Chapter 1”", pages: "page breaks" };
+const FOUND_BY = { headings: "headings", lines: "lines such as “Chapter 1” or “1”", pages: "page breaks" };
 
 /** The chapters found in a Word, Markdown or text file, before anything is created. */
-export function ManuscriptStep({ manuscript, fileName, busy, error, onAdd, onBack }: {
+export function ManuscriptStep({ manuscript, fileName, busy, error, onAdd, onBack, onCancel }: {
   manuscript: Manuscript;
   fileName: string;
   busy: boolean;
   error: string | null;
   onAdd: (book: ManuscriptImport) => void;
   onBack: () => void;
+  onCancel: () => void;
 }) {
   const { found } = manuscript;
   const tooMany = found.chapters.length > MAX_MANUSCRIPT_CHAPTERS;
@@ -103,6 +104,7 @@ export function ManuscriptStep({ manuscript, fileName, busy, error, onAdd, onBac
       </div>
       <Problem>{error}</Problem>
       <StepButtons>
+        <Button variant="quiet" disabled={busy} onClick={onCancel}>Cancel</Button>
         <Button variant="quiet" disabled={busy} onClick={onBack}>Choose another file</Button>
         <Button busy={busy} onClick={add}>{busy ? "Adding" : "Add to shelf"}</Button>
       </StepButtons>

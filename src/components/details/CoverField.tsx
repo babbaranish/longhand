@@ -38,7 +38,8 @@ export function CoverField({ projectId, form }: { projectId: string; form: Draft
         <img
           src={`/api/assets/${coverId}`}
           alt="Cover preview"
-          className="w-32 rounded-sm shadow-lift"
+          // The shape of a cover on the shelf, so what is cut off there is cut off here.
+          className="aspect-2/3 w-32 rounded-sm object-cover shadow-lift"
         />
       ) : (
         <p className="text-sm text-ink-soft">No cover image yet. Without one, your library shows the title on the cloth colour.</p>
@@ -72,7 +73,7 @@ export function CoverField({ projectId, form }: { projectId: string; form: Draft
           if (file) void upload(file);
         }}
       />
-      <p className="text-sm text-ink-soft">Up to 15 MB.</p>
+      <p className="text-sm text-ink-soft">Tall images work best, about 2 by 3. Up to 15 MB.</p>
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}

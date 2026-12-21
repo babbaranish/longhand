@@ -12,6 +12,7 @@ import type { DraftResult } from "@/components/drafts/draft-list";
 import { DraftSwitcher } from "@/components/drafts/DraftSwitcher";
 import { useLiveNodes } from "@/components/outline/useLiveNodes";
 import { useWaitingOutlineText } from "@/components/outline/useWaitingOutlineText";
+import { toEndOfText } from "@/components/editor/Editor";
 import { Toolbar } from "@/components/editor/Toolbar";
 import { usePreferences } from "@/components/settings/usePreferences";
 import { Button, closeInner, Sheet, useToast } from "@/components/ui";
@@ -30,17 +31,18 @@ import { createCalm } from "./calm";
 import { CheckCard } from "./CheckCard";
 import { createDeparture, type Wait } from "./departure";
 import { watchKeyboard } from "./keyboard";
+import { hasPlace, keepPlace, lineInSight, putLine, type Line } from "./last-place";
 import { Opening } from "./Opening";
 import { ChapterText, DraftGate, EmptyBook, Neighbours, PartChapters, Waiting, type TextActions } from "./Page";
 import { DrawerNotice, SaveNotice, SaveState, SaveTrouble, Saving } from "./SaveState";
-import { OUTLINE_KEYS, readLayout, shortcutFor, type Layout, type Panel } from "./state";
+import { OUTLINE_KEYS, readLayout, recall, remember, shortcutFor, type Layout, type Panel } from "./state";
 import { TitleField } from "./TitleField";
 import {
   CompareView, EntryView, loadPanels, needsPadding, OutlineView, Safe, toolButtonId, toolLabel, ToolContent, ToolPanel, type ToolProps,
 } from "./ToolPanel";
 import { BottomBar, FocusBar, MoreTools, TopBar, type Place as BarPlace } from "./TopBar";
 import { TreeQueue, type Change } from "./tree-queue";
-import { insideOf, moveNode, neighbourOf, newChapterParent, placeNode, putBack, removeNode, startNode } from "./tree-updates";
+import { insideOf, moveNode, neighbourOf, newChapterPlace, placeNode, putBack, removeNode, startNode } from "./tree-updates";
 import { createAddressBar, readAddress, TEXT, type Address, type WorkspaceView } from "./view";
 import styles from "./workspace.module.css";
 
@@ -52,20 +54,6 @@ interface WorkspaceProps {
 
 const LAYOUT = "longhand:workspace";
 const lastChapter = (projectId: string) => `longhand:last:${projectId}`;
-const recall = (key: string) => {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
-const remember = (key: string, value: string) => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Storage is full or switched off. The next visit starts from the beginning, which is no loss.
-  }
-};
 
 const never = () => () => {};
 /** Room for rails beside the page, and room for two of them at once. */
@@ -191,6 +179,7 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   const [editor, setEditor] = useState<TiptapEditor | null>(null);
   const [arrivals, setArrivals] = useState(0);
   const [find, setFind] = useState(0);
+  const [selectedText, setSelectedText] = useState("");
   const [versions, setVersions] = useState(0);
   const [wait, setWait] = useState<Wait>("none");
   const [restoringId, setRestoringId] = useState<string | null>(null);
@@ -200,12 +189,12 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   const page = useRef<HTMLElement>(null);
   const viewPage = useRef<HTMLElement>(null);
   const title = useRef<{ save(): void }>(null);
+  /** The part of the details that was asked for, such as "#deleted-chapters". */
+  const detailsPart = useRef("");
   const departure = useRef<ReturnType<typeof createDeparture> | null>(null);
   const changedHere = useRef(new Set<string>());
   const openedAt = useRef(0);
   const wroteBeforeRestoring = useRef(false);
-  // A new book opens with the cursor in its first chapter.
-  const wantsCursor = useRef(wide && sentTree.length === 1 && sentTree[0].wordCount === 0);
 
   // Any chapter can also be deleted in another window, and an old address can name one that is gone.
   const has = (id: string | null) => tree.some((node) => node.id === id && node.kind !== "plot");
@@ -217,6 +206,11 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   const documentId = textNode && (address.draftId ?? textNode.documentId);
   const isPrimary = documentId !== null && documentId === textNode?.documentId;
   const bookWords = tree.reduce((sum, node) => sum + node.wordCount, 0);
+  // A new book opens with the cursor in its first chapter, and a chapter that was open before with the cursor where it was.
+  const [cursorAtStart] = useState(() => wide && ((sentTree.length === 1 && sentTree[0].wordCount === 0) || hasPlace(documentId)));
+  const wantsCursor = useRef(cursorAtStart);
+  /** The next text that opens is about to be scrolled to a match. */
+  const toMatch = useRef(false);
   /** For answers that arrive after something else was opened. */
   const shown = useRef({ activeId, documentId });
   useLayoutEffect(() => { shown.current = { activeId, documentId }; });
@@ -258,12 +252,25 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   // ---- Where the writer is ----
   /** How far the text was scrolled, kept while something else is in its place. */
   const place = useRef<{ text: string | null; top: number }>({ text: null, top: 0 });
+  /** The same for each draft, with the cursor, kept in this browser. */
+  const lastPlace = useRef<ReturnType<typeof keepPlace> | null>(null);
   const text = useRef<TextActions | null>(null);
   const textKey = documentId ?? activeId;
   useLayoutEffect(() => {
     if (place.current.text !== textKey) place.current = { text: textKey, top: 0 };
     if (inText && page.current) page.current.scrollTop = place.current.top;
+    if (inText) lastPlace.current?.show();
   }, [inText, textKey]);
+
+  /** The writer's line, while the page around it gets another width. */
+  const heldLine = useRef<Line | null>(null);
+  function holdLine() {
+    if (editor && page.current && inText) heldLine.current = lineInSight(editor, page.current);
+  }
+  useLayoutEffect(() => {
+    if (heldLine.current && editor && page.current) putLine(editor, page.current, heldLine.current);
+    heldLine.current = null;
+  });
 
   // On a phone or tablet Back closes what is open in a drawer, then the drawer or focus mode, and only then leaves the book.
   const covered = !wide && (sheet !== null || focusMode);
@@ -312,6 +319,7 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
 
   // What is opened from a drawer takes the place of the drawer's own step in the history.
   const go = useCallback((change: Partial<Address>, replace = false) => {
+    lastPlace.current?.leave();
     const over = drawerStep.isTop();
     const step = drawerStep.state()?.page;
     bar.go({ ...readAddress(bar.get()), ...change }, replace || over);
@@ -386,12 +394,16 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
     if (editor && wide) editor.commands.focus();
     else page.current?.focus({ preventScroll: true });
   }
-  const onEditor = useCallback((next: TiptapEditor | null) => {
+  const onEditor = useCallback((next: TiptapEditor | null, id: string) => {
     setEditor(next);
-    if (!next || !wantsCursor.current) return;
+    lastPlace.current?.stop();
+    lastPlace.current = next && page.current && keepPlace(next, id, page.current, { fresh: toMatch.current });
+    if (!next) return;
+    toMatch.current = false;
+    if (!wantsCursor.current) return;
     wantsCursor.current = false;
     // The writer may have started naming the chapter in the list meanwhile.
-    if (!document.activeElement?.closest("#chapters input")) next.commands.focus();
+    if (!document.activeElement?.closest("#chapters input")) next.commands.focus(null, { scrollIntoView: false });
   }, []);
   const onText = useCallback((actions: TextActions | null) => {
     text.current = actions;
@@ -418,7 +430,7 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
     await sendText();
     if (await hasUnsavedLocalText()) throw new Error("Some chapters still hold text that was not sent.");
   });
-  const goToDetails = useEffectEvent(() => router.push(`/projects/${project.id}/details`));
+  const goToDetails = useEffectEvent(() => router.push(`/projects/${project.id}/details${detailsPart.current}`));
   const sayNotSent = useEffectEvent((error: unknown, openAnyway: () => void) => {
     const reason = error instanceof Error ? error.message : "";
     toast(`The server does not have your latest text, so an export would leave it out. ${reason}`.trim(), {
@@ -432,14 +444,17 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
     // Someone who went back to the shelf meanwhile must not be pulled to the details.
     return () => made.cancel();
   }, []);
-  const openDetails = () => departure.current?.ask();
+  function openDetails(part = "") {
+    detailsPart.current = part;
+    departure.current?.ask();
+  }
 
   /** Catches every link to the details here, the one in the goals panel included. */
   function onLink(event: MouseEvent) {
     const link = (event.target as Element).closest("a");
     if (!link?.pathname.endsWith("/details") || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    openDetails();
+    openDetails(link.hash);
   }
 
   /** Text typed while the server puts an older version back would end up in the middle of it. */
@@ -504,7 +519,25 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
       if (TEXT_KINDS.includes(node.kind)) choose(node.id, withCursor);
     });
   }
-  const addChapter = (parentId: string | null) => create({ kind: "chapter", section: "body", parentId }, true);
+  const addChapter = (parentId: string | null, index?: number) => create({ kind: "chapter", section: "body", parentId, index }, true);
+  function addChapterBelow() {
+    const { parentId, index } = newChapterPlace(tree, activeId);
+    addChapter(parentId, index);
+  }
+  /** A new row got its name with Enter, so now its text is to be written. */
+  function onNamed(id: string) {
+    const drawer = document.activeElement?.closest("dialog");
+    const isOpen = id === activeId && inText && editor && text.current?.documentId === documentId;
+    setSheet(null);
+    if (!isOpen) {
+      choose(id, true);
+      wantsCursor.current = true;
+      return;
+    }
+    // A drawer that closes gives the focus back to its button first.
+    if (drawer) drawer.addEventListener("close", () => editor.view.focus(), { once: true });
+    else editor.view.focus();
+  }
 
   function rename(id: string, name: string) {
     // The queue keeps a title that was refused and knows when a newer one has replaced it.
@@ -576,6 +609,7 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
 
   // ---- Panels ----
   function arrange(change: Partial<Layout>) {
+    holdLine();
     const next = { ...layout, ...change };
     setLayout(next);
     remember(LAYOUT, JSON.stringify(next));
@@ -585,20 +619,38 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   const chaptersShown = layout.chapters && (roomy || !tool);
 
   /** A comment is opened from the text, or puts the cursor in its own box, so it does not take the focus to the panel. */
-  function openTool(next: Panel, withFocus = true) {
+  function openTool(next: Panel, withFocus = true, selected = "") {
     setFocusMode(false);
     if (wide) arrange({ panel: next, lastPanel: next });
     else setSheet(next);
     setArrivals(withFocus ? arrivals + 1 : 0);
-    if (next === "search") setFind(find + 1);
+    if (next !== "search") return;
+    setFind(find + 1);
+    // A space at the end, which the search leaves out, makes the same words count again.
+    setSelectedText(selected && selected === selectedText ? `${selected} ` : selected);
   }
   /** A drawer that closes because another one opens must not take that one with it. */
   const closeSheet = (isIt: (open: Drawer) => boolean) => setSheet((now) => (now && isIt(now) ? null : now));
   function closeTool() {
-    const hadFocus = document.getElementById("tools")?.contains(document.activeElement);
-    const button = tool && document.getElementById(toolButtonId(tool));
+    const at = document.activeElement;
+    const usedPanel = focusLost() || !!at?.closest("#tools") || at?.id === (tool && toolButtonId(tool));
     arrange({ panel: null });
-    if (hadFocus) button?.focus();
+    // The chapter list, the title or a dialog keeps the focus.
+    if (!usedPanel) return;
+    if (!inText) viewPage.current?.focus({ preventScroll: true });
+    else if (editor) editor.view.focus();
+    else page.current?.focus({ preventScroll: true });
+  }
+  function goToCurrentMatch() {
+    if (!editor || !inText) return;
+    const { count, index } = editor.storage.searchHighlight;
+    if (count > 0) editor.commands.goToMatch(index);
+  }
+  /** Escape in the Find or Replace field. The other ways to close leave the cursor where the writer put it. */
+  function closeSearch() {
+    goToCurrentMatch();
+    if (wide) closeTool();
+    else setSheet(null);
   }
   function toggleTool(next: Tool) {
     if (next === "outline") toggleOutline();
@@ -640,12 +692,14 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   }
 
   function enterFocusMode() {
+    holdLine();
     setFocusMode(true);
     if (!inText) return showText();
     setSheet(null);
     focusText();
   }
   function leaveFocusMode() {
+    holdLine();
     setFocusMode(false);
     if (!document.activeElement?.closest(".manuscript")) focusText();
   }
@@ -673,8 +727,13 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   }
   const run: Record<ShortcutAction, () => void> = {
     focusMode: () => (focusMode ? leaveFocusMode() : enterFocusMode()),
-    search: () => openTool("search"),
-    newChapter: () => addChapter(newChapterParent(tree, activeId)),
+    search: () => {
+      const { from, to } = editor?.state.selection ?? { from: 0, to: 0 };
+      const inText = document.activeElement?.closest(".manuscript");
+      const selected = inText && editor ? editor.state.doc.textBetween(from, to, "\n") : "";
+      openTool("search", true, selected.length <= 200 && !selected.includes("\n") ? selected : "");
+    },
+    newChapter: addChapterBelow,
     saveVersion: () => void saveVersion(),
     toggleChapters,
     toggleTools: () => (tool && !focusMode ? closeTool() : openTool(layout.lastPanel)),
@@ -757,7 +816,7 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   const chapters = (
     <LiveChapters
       onOpenOutline={() => show({ type: "outline" })}
-      tree={tree} activeId={activeId} onOpen={open} onCreate={create} onRename={rename}
+      tree={tree} activeId={activeId} onOpen={open} onCreate={create} onRename={rename} onNamed={onNamed}
       onMove={move} onDuplicate={duplicate} onDelete={remove}
     />
   );
@@ -769,11 +828,12 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
     preferences: prefs,
     onTargetWords: (words) => setTarget({ words, of: sentProject }),
     onOpenHit(id) {
-      // The panel goes on searching in that chapter, so it stays open. The hit that had the focus is gone.
-      if (id !== activeId || !isPrimary || !inText) choose(id, false);
-      if (wide) setFind(find + 1);
-      else page.current?.focus({ preventScroll: true });
+      // The panel scrolls to the match. Its list stays, and so does the focus on the hit in it.
+      if (id === activeId && isPrimary && inText) return;
+      toMatch.current = id !== activeId || !isPrimary;
+      choose(id, false);
     },
+    onCloseSearch: closeSearch, selectedText,
     async onReplaced(ids) {
       if (textNode && isPrimary && ids.includes(textNode.id)) await text.current?.pull().catch(() => {});
       reread();
@@ -819,8 +879,8 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
             </Saving>
           )}
           chaptersShown={wide ? chaptersShown : sheet === "chapters"} tool={tool} outlineShown={view.type === "outline"}
-          onChapters={toggleChapters} onTool={toggleTool} onFocusMode={enterFocusMode}
-          onDetails={openDetails}
+          shortcuts={prefs.shortcuts} onChapters={toggleChapters} onTool={toggleTool} onFocusMode={enterFocusMode}
+          onDetails={() => openDetails()}
         />
       )}
       <Saving {...saving}>{(info) => <SaveNotice info={info} />}</Saving>
@@ -857,7 +917,14 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
           className="relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto outline-none"
         >
           <div className="flex min-h-full justify-center">
-            <div className={styles.sheet} style={{ "--sheet": sheetWidth } as CSSProperties}>
+            {/* What is left of the sheet below the text belongs to the text too. */}
+            <div
+              className={styles.sheet} style={{ "--sheet": sheetWidth } as CSSProperties}
+              onClick={(event) => {
+                // Selecting text can end down here as well.
+                if (editor && getSelection()?.isCollapsed !== false && (event.target === event.currentTarget || (event.target as Element).matches("nav"))) toEndOfText(editor.view, event.clientY);
+              }}
+            >
               <h1 className="sr-only">{activeRow ? `${spokenName(activeRow)}, ${project.title}` : project.title}</h1>
               {active && activeRow ? (
                 <>

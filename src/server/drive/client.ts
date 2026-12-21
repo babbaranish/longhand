@@ -9,6 +9,8 @@ export class DriveError extends AppError {
   constructor(
     message: string,
     readonly retry = false,
+    /** the script answered, but it has another password */
+    readonly wrongSecret = false,
   ) {
     super("conflict", message);
     this.name = "DriveError";
@@ -33,7 +35,10 @@ const TRIES = 6;
 const UNREACHABLE = "Google Drive can't be reached. Check the internet connection and try again.";
 const SETUP_AGAIN = "Go through the steps in Settings again.";
 const NOT_OURS =
-  "The script did not answer the way it should. Check that the address is right, and that you deployed the newest version of the script.";
+  "The script did not answer the way it should. Check that the address is right, and that you deployed the newest version of the script and allowed the access Google asked for.";
+const NEW_SCRIPT =
+  "Longhand has a newer version of the script. Copy the script again in Settings, deploy it as a new version, and allow the access Google asks for.";
+const BUSY = "Google is busy at the moment. Try again in a few minutes.";
 
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /** 1, 2, 4, 8 and 16 seconds, each a little different. */
@@ -56,13 +61,22 @@ export async function withRetries<T>(act: () => Promise<T>, { wait = pause }: Wa
 
 /* ---- The script ---- */
 
-const failed = z.object({ ok: z.literal(false), error: z.string().max(40) });
+/** Version 1 of the script left the version out. */
+const failed = z.object({ ok: z.literal(false), error: z.string().max(40), status: z.number().nullish(), version: z.number().optional() });
 const answered = z.object({ ok: z.literal(true), version: z.number() });
 
 const WHY: Record<string, string> = {
   secret: "The script has an older password than Longhand. Copy the script again in Settings and deploy it as a new version.",
   full: "Your Google storage is full. Make some room there, then try again.",
-  service: "The Drive API is not turned on for the script. In the script, add it under Services, then deploy a new version.",
+  service:
+    "The Drive API is not turned on for the script. In the script, add it under Services, then deploy a new version. If you did that just now, wait a few minutes and try again.",
+  scope:
+    "Google does not let the script save files yet. Open the script, choose allowAccess in the list next to Debug, press Run, and allow everything Google asks for. Then try again.",
+  folder:
+    "The script can't find the folder. Check that the folder was not deleted, and that the script is in the Google account that has the folder.",
+  readonly:
+    "The Google account with the script may not add files to this folder. Ask the folder's owner to make that account an Editor, or choose a folder of your own.",
+  quota: "The script has used up what Google allows in one day. Try again tomorrow.",
   not_found: "That file is not in the folder any more.",
 };
 
@@ -97,7 +111,7 @@ async function ask<T extends z.ZodType>(access: DriveAccess, question: { action:
     }
     if (response.status === 429 || response.status >= 500) {
       await response.body?.cancel();
-      throw new DriveError("Google is busy at the moment. Try again in a few minutes.", true);
+      throw new DriveError(BUSY, true);
     }
     return readCapped(response, MAX_ANSWER);
   });
@@ -111,12 +125,17 @@ async function ask<T extends z.ZodType>(access: DriveAccess, question: { action:
   }
   const problem = failed.safeParse(answer);
   if (problem.success) {
-    throw new DriveError(WHY[problem.data.error] ?? "Google Drive did not accept that. Check that you can open and change the folder.");
+    const { error, status, version } = problem.data;
+    if (error !== "secret" && version !== SCRIPT_VERSION) throw new DriveError(NEW_SCRIPT);
+    if (error === "busy") throw new DriveError(BUSY, true);
+    const code = status ? ` (error ${status})` : "";
+    const why = WHY[error] ?? `Google Drive did not accept that${code}. Check that you can open and change the folder.`;
+    throw new DriveError(why, false, error === "secret");
   }
   const head = answered.safeParse(answer);
   if (!head.success) throw new DriveError(NOT_OURS);
   if (head.data.version !== SCRIPT_VERSION) {
-    throw new DriveError("Longhand has a newer version of the script. Copy it again in Settings and deploy it as a new version.");
+    throw new DriveError(NEW_SCRIPT);
   }
   const body = shape.safeParse(answer);
   if (!body.success) throw new DriveError(NOT_OURS);
@@ -150,8 +169,20 @@ async function readCapped(response: Response, max: number): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-const checked = z.object({ folder: z.string().max(1_000), sharing: z.string().max(40) });
-export const checkFolder = (access: DriveAccess) => ask(access, { action: "check" }, checked);
+const session = z.object({ session: z.string().max(4_000) });
+function sessionUrl(opened: z.output<typeof session>): URL {
+  const url = uploadUrl(opened.session);
+  if (!url) throw new DriveError(NOT_OURS);
+  return url;
+}
+
+const checked = session.extend({ folder: z.string().max(1_000), sharing: z.string().max(40), account: z.string().max(320) });
+/** Also fails when a file could not be sent: the script opens an upload for this, which is then left alone. */
+export async function checkFolder(access: DriveAccess): Promise<{ folder: string; sharing: string; account: string }> {
+  const { folder, sharing, account, ...opened } = await ask(access, { action: "check" }, checked);
+  sessionUrl(opened);
+  return { folder, sharing, account };
+}
 
 const size = z.coerce.number().int().min(0);
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -191,15 +222,11 @@ const piece = z.object({
 export const readPiece = (access: DriveAccess, id: string, from: number) =>
   ask(access, { action: "read", id, from }, piece);
 
-const session = z.object({ session: z.string().max(4_000) });
 export async function startUpload(
   access: DriveAccess,
   file: { name: string; mimeType: string; size: number },
 ): Promise<URL> {
-  const opened = await ask(access, { action: "start", ...file }, session);
-  const url = uploadUrl(opened.session);
-  if (!url) throw new DriveError(NOT_OURS);
-  return url;
+  return sessionUrl(await ask(access, { action: "start", ...file }, session));
 }
 
 /* ---- The upload itself, straight to Google ---- */

@@ -1,16 +1,28 @@
 "use client";
 
-import { BookOpen, Ellipsis, Focus, Library, ListTree, Menu as MenuIcon, PanelLeft, Search, StickyNote, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, Ellipsis, Focus, Keyboard, Library, ListTree, Menu as MenuIcon, PanelLeft, Search, StickyNote, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { PointerEvent, ReactNode, SyntheticEvent } from "react";
+import { Keys } from "@/components/settings/Keys";
 import { Button, IconButton, Menu } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
-import type { ToolPanel as Tool } from "@/lib/types";
+import type { ShortcutAction, ToolPanel as Tool } from "@/lib/types";
+import { OUTLINE_KEYS } from "./state";
 import { toolButtonId, TOOLS } from "./ToolPanel";
 import styles from "./workspace.module.css";
 
 const icon = { "aria-hidden": true, size: 18, strokeWidth: 1.75 } as const;
 const link = "flex h-9 shrink-0 items-center justify-center gap-2 rounded-sm px-2.5 text-sm font-medium hover:bg-ink/8 active:bg-ink/12 touch:h-11 touch:min-w-11";
+
+/** From 75rem there is room for a name under each icon, in a bar that is no higher for it. */
+const named = "min-[75rem]:h-10! min-[75rem]:w-auto! min-[75rem]:min-w-11 min-[75rem]:flex-col min-[75rem]:gap-1 min-[75rem]:px-1!";
+const Name = ({ children }: { children: string }) => (
+  <span aria-hidden="true" className="text-xs leading-none font-normal whitespace-nowrap max-[75rem]:hidden">{children}</span>
+);
+const SHORTCUTS = "/settings#shortcuts";
+/** The writer's own keys that open a tool. */
+const TOOL_KEYS: Partial<Record<Tool, ShortcutAction>> = { search: "search", comments: "comment" };
 
 /** Kept on the button itself until the pointer leaves it or the focus comes back to it. */
 const markPressed = (pressed: boolean) => (event: SyntheticEvent) =>
@@ -27,7 +39,7 @@ const onPointerOut = (event: PointerEvent) => {
  * a menu. On a phone they are in the bar at the bottom, see BottomBar, and the save status has a row of its own.
  */
 export function TopBar({
-  projectId, title, status, chaptersShown, tool, outlineShown, onChapters, onTool, onFocusMode, onDetails,
+  projectId, title, status, chaptersShown, tool, outlineShown, shortcuts, onChapters, onTool, onFocusMode, onDetails,
 }: {
   projectId: string;
   title: string;
@@ -35,12 +47,19 @@ export function TopBar({
   chaptersShown: boolean;
   tool: Tool | null;
   outlineShown: boolean;
+  /** For the tooltips. */
+  shortcuts?: Record<ShortcutAction, string>;
   onChapters(): void;
   onTool(tool: Tool): void;
   onFocusMode(): void;
   onDetails(): void;
 }) {
+  const router = useRouter();
   const isOpen = (id: Tool) => (id === "outline" ? outlineShown : tool === id);
+  const keysOf = (action: ShortcutAction | undefined) => {
+    const keys = action && shortcuts?.[action];
+    return keys ? <Keys keys={keys} /> : undefined;
+  };
   return (
     <header className={`${styles.bar} shrink-0`} onClick={markPressed(true)} onPointerOut={onPointerOut} onFocus={unmark}>
       <div data-fades className={`${styles.barItems} flex min-h-12 items-center gap-x-1 px-2 max-lg:px-1`}>
@@ -49,7 +68,9 @@ export function TopBar({
           <span className="max-xl:sr-only">Shelf</span>
         </Link>
         <span className="contents max-md:hidden">
-          <IconButton label="Chapters" active={chaptersShown} onClick={onChapters}><PanelLeft {...icon} /></IconButton>
+          <IconButton label="Chapters" keys={keysOf("toggleChapters")} active={chaptersShown} className={named} onClick={onChapters}>
+            <PanelLeft {...icon} /><Name>Chapters</Name>
+          </IconButton>
           <span className="lg:hidden">
             <IconButton label="Outline" active={outlineShown} onClick={() => onTool("outline")}><ListTree {...icon} /></IconButton>
           </span>
@@ -59,16 +80,25 @@ export function TopBar({
 
         <div role="group" aria-label="Tools" className="ml-2 flex max-lg:hidden">
           {TOOLS.map(({ id, label, icon: Icon }) => (
-            <IconButton key={id} id={toolButtonId(id)} label={label} active={isOpen(id)} onClick={() => onTool(id)}>
-              <Icon {...icon} />
+            <IconButton
+              key={id} id={toolButtonId(id)} label={label} keys={id === "outline" ? <Keys keys={OUTLINE_KEYS} /> : keysOf(TOOL_KEYS[id])}
+              active={isOpen(id)} className={named} onClick={() => onTool(id)}
+            >
+              <Icon {...icon} /><Name>{label}</Name>
             </IconButton>
           ))}
         </div>
         <div className="flex max-lg:hidden">
-          <IconButton label="Focus mode" onClick={onFocusMode}><Focus {...icon} /></IconButton>
-          <Link href={`/projects/${projectId}/details`} title="Book details" className={link}>
-            <BookOpen {...icon} />
+          <IconButton label="Focus mode" keys={keysOf("focusMode")} className={named} onClick={onFocusMode}>
+            <Focus {...icon} /><Name>Focus</Name>
+          </IconButton>
+          <Link href={`/projects/${projectId}/details`} title="Book details" className={cx(link, named)}>
+            <BookOpen {...icon} /><Name>Details</Name>
             <span className="sr-only">Book details</span>
+          </Link>
+          <Link href={SHORTCUTS} title="Keyboard shortcuts" className={cx(link, named)}>
+            <Keyboard {...icon} /><Name>Shortcuts</Name>
+            <span className="sr-only">Keyboard shortcuts</span>
           </Link>
         </div>
 
@@ -80,6 +110,7 @@ export function TopBar({
               ...TOOLS.map(({ id, label, icon: Icon }) => ({ label, icon: Icon, onSelect: () => onTool(id) })),
               { label: "Focus mode", icon: Focus, onSelect: onFocusMode },
               { label: "Book details", icon: BookOpen, onSelect: onDetails },
+              { label: "Keyboard shortcuts", icon: Keyboard, onSelect: () => router.push(SHORTCUTS) },
             ]}
           />
         </div>

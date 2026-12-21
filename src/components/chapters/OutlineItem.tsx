@@ -203,8 +203,11 @@ export function Rename({ row, name, onRenamed }: Pick<ItemProps, "row" | "onRena
       onBlur={(event) => end(event.target.value, false)}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") end(event.currentTarget.value, true);
-        else if (event.key === "Escape") {
+        if (event.key === "Enter") {
+          // The cursor may be in the text by the time the browser types this key, which would start a new line there.
+          event.preventDefault();
+          end(event.currentTarget.value, true);
+        } else if (event.key === "Escape") {
           event.preventDefault();
           end(null, true);
         }

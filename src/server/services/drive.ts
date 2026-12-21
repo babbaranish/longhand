@@ -1,14 +1,21 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { and, desc, eq, isNull, max, ne, notInArray } from "drizzle-orm";
+import { setTimeout as pause } from "node:timers/promises";
+import { and, desc, eq, gte, isNotNull, isNull, ne, notInArray, type SQL, sql } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { EXPORT_FORMATS, TRANSFER_KINDS, type DriveFile, type DriveStatus, type ExportFormat, type Transfer } from "@/lib/types";
+import {
+  AUTO_BACKUP_HOURS, EXPORT_FORMATS, TRANSFER_KINDS, type DriveFile, type DriveStatus, type ExportFormat, type Transfer,
+} from "@/lib/types";
 import { uuid } from "@/lib/validation";
 import { db } from "@/server/db";
-import { driveFolders, transfers } from "@/server/db/schema";
+import {
+  assets, documents, documentVersions, driveFolders, entries, goals, links, nodes, preferences, projects, transfers, writingDays,
+} from "@/server/db/schema";
 import { folderIdFrom, scriptUrlFrom } from "@/server/drive/address";
-import { checkFolder, type DriveAccess, DriveError, listFolder, startUpload, upload, withRetries } from "@/server/drive/client";
+import { checkFolder, type DriveAccess, DriveError, listFolder, type RemoteFile, startUpload, upload, withRetries } from "@/server/drive/client";
+import { isDue, nextBackup } from "@/server/drive/due";
 import { canOpen, describeFile, download, makeFolder, nameOf, removeOldFiles, waitingFile } from "@/server/drive/files";
 import { buildScript } from "@/server/drive/script";
 import { lockSecret, newSecret, unlockSecret } from "@/server/drive/secret";
@@ -27,6 +34,8 @@ import { getProject } from "./projects";
 export interface DriveCheck {
   folder: string;
   sharing: string;
+  /** Email address of the Google account the script runs in. Empty when Google does not tell. Not for the log. */
+  account: string;
 }
 
 export const driveSettings = z.strictObject({
@@ -35,6 +44,8 @@ export const driveSettings = z.strictObject({
 });
 
 const NOT_READY = "Google Drive is not set up yet. Go through the steps in Settings first.";
+const COPIED_SINCE = "The script was copied again in the meantime. Deploy the newest one, then check again.";
+const CHANGED_SINCE = "The connection to Google Drive changed in the meantime. Try again.";
 
 async function folderRow(userId: string) {
   const [row] = await db().select().from(driveFolders).where(eq(driveFolders.userId, userId));
@@ -60,20 +71,21 @@ async function readyAccess(userId: string): Promise<DriveAccess> {
 export async function getDrive(userId: string): Promise<DriveStatus | null> {
   const row = await folderRow(userId);
   if (!row) return null;
-  // When it was started, not when it ended: what was written in between is not in it.
-  const [last] = await db()
-    .select({ at: max(transfers.createdAt) })
-    .from(transfers)
-    .where(
-      and(eq(transfers.userId, userId), eq(transfers.kind, "backup"), eq(transfers.status, "done"), isNull(transfers.projectId)),
-    );
+  const { last, failed } = await lastBackups(row);
   return {
     folderId: row.folderId,
     scriptUrl: row.scriptUrl,
     checkedAt: row.checkedAt?.toISOString() ?? null,
-    lastBackupAt: last?.at && last.at >= row.createdAt ? last.at.toISOString() : null,
+    lastBackupAt: last?.createdAt.toISOString() ?? null,
+    autoHours: row.autoHours,
+    nextBackupAt: row.autoHours && nextBackup(timesOf(row, row.autoHours, last, failed)).toISOString(),
   };
 }
+
+type Folder = typeof driveFolders.$inferSelect;
+
+/** Whether copies can be saved. What is set up after that waits next to it, until the new script has answered. */
+const isLive = (row: Folder) => Boolean(row.scriptUrl && row.checkedAt);
 
 /** Stores the folder. With a script address, that is tried first and stored only when the script answers. */
 export async function saveDrive(
@@ -81,59 +93,112 @@ export async function saveDrive(
   input: z.output<typeof driveSettings>,
 ): Promise<DriveStatus & { check?: DriveCheck }> {
   const folderId = folderIdFrom(input.folder);
-  const scriptUrl = input.scriptUrl === undefined ? null : scriptUrlFrom(input.scriptUrl);
-  const row = await folderRow(userId);
-  let check: DriveCheck | undefined;
-
-  if (row?.folderId !== folderId) {
-    if (scriptUrl) throw new AppError("conflict", "This is a new folder, so copy the script again first: the old one still saves to the other folder.");
-    assertIdle(userId);
-    const fresh = { folderId, secret: lockSecret(newSecret(), userId), scriptUrl: null, checkedAt: null, createdAt: new Date() };
-    await db()
-      .insert(driveFolders)
-      .values({ userId, ...fresh })
-      .onConflictDoUpdate({ target: driveFolders.userId, set: fresh });
-  } else if (scriptUrl) {
-    const { folder, sharing } = await checkFolder({ scriptUrl, secret: unlock(row, userId) });
-    check = { folder, sharing };
-    await db()
-      .update(driveFolders)
-      .set({ scriptUrl, checkedAt: new Date() })
-      // Not if the script was made anew in the meantime: the one that answered then has the old password.
-      .where(and(eq(driveFolders.userId, userId), eq(driveFolders.secret, row.secret)));
-  }
+  const check =
+    input.scriptUrl === undefined
+      ? void (await prepareFolder(userId, folderId))
+      : await connectScript(userId, folderId, scriptUrlFrom(input.scriptUrl));
   const status = await getDrive(userId);
   if (!status) throw new AppError("conflict", NOT_READY);
-  return { ...status, ...(check && { check }) };
+  return { ...status, folderId, ...(check && { check }) };
 }
 
-/** Asks the script again: the folder's name, and who can open it. */
-export async function checkDrive(userId: string): Promise<DriveCheck> {
-  const { folder, sharing } = await checkFolder(await readyAccess(userId));
-  return { folder, sharing };
+/** Matches only while the row is as it was read. A check that ends in between makes another password the live one. */
+const asRead = (row: Folder) =>
+  and(eq(driveFolders.userId, row.userId), eq(driveFolders.secret, row.secret), isLive(row) ? undefined : isNull(driveFolders.checkedAt));
+
+async function prepareFolder(userId: string, folderId: string): Promise<void> {
+  const row = await folderRow(userId);
+  if ((row?.pendingFolderId ?? row?.folderId) === folderId) return;
+  const fresh = { folderId, secret: lockSecret(newSecret(), userId), scriptUrl: null, checkedAt: null, createdAt: new Date() };
+  const pending = { pendingFolderId: folderId === row?.folderId ? null : folderId, pendingSecret: null };
+  const stored = row
+    ? await db().update(driveFolders).set(isLive(row) ? pending : fresh).where(asRead(row)).returning({ userId: driveFolders.userId })
+    : await db().insert(driveFolders).values({ userId, ...fresh }).onConflictDoNothing().returning({ userId: driveFolders.userId });
+  if (stored.length === 0) throw new AppError("conflict", CHANGED_SINCE);
 }
 
-/** Text for script.google.com with a new password in it. A script that was copied earlier stops working. */
-export async function getDriveScript(userId: string): Promise<string> {
-  assertIdle(userId);
-  const secret = newSecret();
-  const [row] = await db()
+async function connectScript(userId: string, folderId: string, scriptUrl: string): Promise<DriveCheck> {
+  const row = await folderRow(userId);
+  const pending = row?.pendingFolderId === folderId ? row.pendingSecret : null;
+  const same = row?.folderId === folderId;
+  if (!row || (!pending && !same)) {
+    throw new AppError("conflict", "This is a new folder, so copy the script again first: the old one still saves to the other folder.");
+  }
+  const mine = eq(driveFolders.userId, userId);
+  const answered = { scriptUrl, checkedAt: new Date() };
+
+  if (pending) {
+    try {
+      const check = await checkFolder({ scriptUrl, secret: unlock({ secret: pending }, userId) });
+      const stored = await db()
+        .update(driveFolders)
+        .set({
+          ...answered, folderId, secret: pending, pendingFolderId: null, pendingSecret: null,
+          // Backups in the old folder do not count for a new one.
+          ...(!same && { createdAt: new Date() }),
+        })
+        // Not if the script was made anew in the meantime: the one that answered then has the old password.
+        .where(and(mine, eq(driveFolders.pendingSecret, pending)))
+        .returning({ folderId: driveFolders.folderId });
+      if (stored.length === 0) throw new AppError("conflict", COPIED_SINCE);
+      return check;
+    } catch (error) {
+      // Perhaps the new script was copied and never deployed, and only the address is another one.
+      if (!same || !(error instanceof DriveError && error.wrongSecret)) throw error;
+    }
+  }
+  const check = await checkFolder({ scriptUrl, secret: unlock(row, userId) });
+  const stored = await db()
     .update(driveFolders)
-    .set({ secret: lockSecret(secret, userId), checkedAt: null })
-    .where(eq(driveFolders.userId, userId))
+    .set(answered)
+    .where(and(mine, eq(driveFolders.secret, row.secret)))
     .returning({ folderId: driveFolders.folderId });
+  if (stored.length === 0) throw new AppError("conflict", COPIED_SINCE);
+  return check;
+}
+
+/** Asks the script again: the folder's name, who can open it, and whether files can be saved there. */
+export async function checkDrive(userId: string): Promise<DriveCheck> {
+  return checkFolder(await readyAccess(userId));
+}
+
+/**
+ * Text for script.google.com with a new password in it. While a script is in use its password keeps working, until the
+ * new script has answered. Of the scripts that were copied but not connected, only the last one can still be used.
+ */
+export async function getDriveScript(userId: string): Promise<string> {
+  const row = await folderRow(userId);
   if (!row) throw new AppError("conflict", "Add the link to your folder first.");
-  return buildScript(row.folderId, secret);
+  const secret = newSecret();
+  const locked = lockSecret(secret, userId);
+  const folderId = row.pendingFolderId ?? row.folderId;
+  const stored = await db()
+    .update(driveFolders)
+    .set(isLive(row) ? { pendingFolderId: folderId, pendingSecret: locked } : { secret: locked })
+    .where(asRead(row))
+    .returning({ userId: driveFolders.userId });
+  if (stored.length === 0) throw new AppError("conflict", CHANGED_SINCE);
+  return buildScript(folderId, secret);
 }
 
 export async function disconnectDrive(userId: string): Promise<void> {
   assertIdle(userId);
-  await db().delete(driveFolders).where(eq(driveFolders.userId, userId));
-  // Copies that failed or were cut off left the book on this server for another try.
-  const left = await db()
-    .select({ id: transfers.id })
-    .from(transfers)
-    .where(and(eq(transfers.userId, userId), ne(transfers.status, "done")));
+  // Takes the one place for copies, so that none can start while this is going on. An id, as failCutOff compares it.
+  running.set(userId, randomUUID());
+  try {
+    await db().delete(driveFolders).where(eq(driveFolders.userId, userId));
+    // Copies that failed or were cut off left the book on this server for another try.
+    const left = await db()
+      .select({ id: transfers.id })
+      .from(transfers)
+      .where(and(eq(transfers.userId, userId), ne(transfers.status, "done")));
+    await removeWaiting(left);
+  } finally {
+    running.delete(userId);
+  }
+}
+
+async function removeWaiting(left: { id: string }[]) {
   for (const { id } of left) {
     await rm(waitingFile(id), { force: true });
     await rm(`${waitingFile(id)}.part`, { force: true });
@@ -183,6 +248,7 @@ const toTransfer = (row: Row): Transfer => ({
   error: row.error,
   createdAt: row.createdAt.toISOString(),
   finishedAt: row.finishedAt?.toISOString() ?? null,
+  auto: row.auto,
 });
 
 /** Transfers that a restart cut off would otherwise look busy for ever. */
@@ -220,15 +286,16 @@ export function fileNameFor(title: string, at: string, extension: string): strin
   return `${clean || "Untitled"} ${at}.${extension}`;
 }
 
-export async function startTransfer(userId: string, input: z.output<typeof transferCreate>): Promise<Transfer> {
+export async function startTransfer(userId: string, input: z.output<typeof transferCreate>, auto = false): Promise<Transfer> {
   const id = randomUUID();
   return launch(userId, id, async () => {
-    await readyAccess(userId);
+    if (auto) await prepareAuto(userId);
+    else await readyAccess(userId);
     const title = input.projectId ? (await getProject(userId, input.projectId)).title : "All books";
     const fileName = fileNameFor(title, input.time ?? serverTime(), input.format ?? "longhand");
     const [row] = await db()
       .insert(transfers)
-      .values({ id, userId, projectId: input.projectId, kind: input.kind, fileName })
+      .values({ id, userId, projectId: input.projectId, kind: input.kind, fileName, auto, libraryState: await stateFor(userId, input) })
       .returning();
     return row;
   });
@@ -253,7 +320,12 @@ export async function retryTransfer(userId: string, id: string, at = serverTime(
         finishedAt: null,
         updatedAt: new Date(),
         // Without the first file it is made again from today's text, so it gets today's date.
-        ...(!kept && { createdAt: new Date(), fileName: found.fileName.replace(/\d{4}-\d\d-\d\d \d\d\.\d\d(?=\.\w+$)/, at) }),
+        ...(!kept && {
+          createdAt: new Date(),
+          driveFileId: null,
+          libraryState: await stateFor(userId, found),
+          fileName: found.fileName.replace(/\d{4}-\d\d-\d\d \d\d\.\d\d(?=\.\w+$)/, at),
+        }),
       })
       .where(mine)
       .returning();
@@ -309,11 +381,18 @@ async function send(row: Row) {
   if (!file) throw new Error("the file was not made");
   await store(row.id, { bytesTotal: file.size, bytesDone: 0 });
 
-  const there = left && (await withRetries(() => listFolder(access))).find((one) => one.sha256Checksum === file.sha256);
+  const there = left && (await withRetries(() => listFolder(access))).find((one) => arrived(one, file, row.driveFileId));
   const driveFileId = there ? there.id : await uploadChecked(access, row, { ...file, path });
   await store(row.id, { status: "done", driveFileId, bytesDone: file.size, finishedAt: new Date() });
   await rm(path, { force: true });
 }
+
+/**
+ * Whether this is the file of an earlier try. Google gives a checksum only "if available". When there is still none for
+ * the very file that was sent, the size has to do: sending it again each time would fill the Drive with copies.
+ */
+const arrived = (one: RemoteFile, file: { size: number; sha256: string }, sentId: string | null) =>
+  one.sha256Checksum ? one.sha256Checksum === file.sha256 : one.id === sentId && one.size === file.size;
 
 const store = (id: string, set: Partial<typeof transfers.$inferInsert>) =>
   db()
@@ -352,14 +431,134 @@ async function uploadChecked(access: DriveAccess, row: Row, file: { path: string
     if (error instanceof DriveError && error.retry) return once();
     throw error;
   });
+  // Stored before the checksum is looked at, so that trying again finds this file.
+  await store(row.id, { driveFileId: saved.id });
   // Google can take a moment to work out the checksum of a large file.
-  const checksum =
-    saved.sha256Checksum ?? (await withRetries(() => listFolder(access, 1))).find((one) => one.id === saved.id)?.sha256Checksum;
+  let checksum = saved.sha256Checksum;
+  for (const wait of [0, 2_000, 5_000]) {
+    if (checksum) break;
+    await pause(wait);
+    checksum = (await withRetries(() => listFolder(access, 1))).find((one) => one.id === saved.id)?.sha256Checksum;
+  }
   if (!checksum) throw new DriveError("The file was sent, but Google did not confirm that it arrived whole. Try again to check it.");
   if (checksum !== file.sha256) {
     throw new DriveError(`The copy in Google Drive is damaged. Delete “${row.fileName}” there and try again.`);
   }
   return saved.id;
+}
+
+/* ---- Automatic backup ---- */
+
+export const autoBackup = z.strictObject({ autoHours: z.literal(AUTO_BACKUP_HOURS).nullable() });
+
+export async function setAutoBackup(userId: string, { autoHours }: z.output<typeof autoBackup>): Promise<DriveStatus> {
+  const stored = await db()
+    .update(driveFolders)
+    .set({ autoHours })
+    .where(and(eq(driveFolders.userId, userId), isNotNull(driveFolders.scriptUrl), isNotNull(driveFolders.checkedAt)))
+    .returning({ userId: driveFolders.userId });
+  const status = stored.length > 0 && (await getDrive(userId));
+  if (!status) throw new AppError("conflict", NOT_READY);
+  return status;
+}
+
+/** The last backup of everything since the folder was connected, and an automatic one that failed after it. */
+async function lastBackups({ userId, createdAt }: Folder) {
+  const newest = async (since: Date, which: SQL | undefined) => {
+    const [row] = await db()
+      .select()
+      .from(transfers)
+      .where(
+        and(eq(transfers.userId, userId), eq(transfers.kind, "backup"), isNull(transfers.projectId), gte(transfers.createdAt, since), which),
+      )
+      .orderBy(desc(transfers.createdAt))
+      .limit(1);
+    return row as Row | undefined;
+  };
+  const last = await newest(createdAt, eq(transfers.status, "done"));
+  const failed = await newest(last?.createdAt ?? createdAt, and(eq(transfers.status, "failed"), transfers.auto));
+  return { last, failed };
+}
+
+const timesOf = (folder: Folder, autoHours: number, last?: Row, failed?: Row) => ({
+  autoHours,
+  connectedAt: folder.createdAt,
+  // When it was started, not when it ended: what was written in between is not in it.
+  lastBackupAt: last?.createdAt ?? null,
+  failedAt: failed?.finishedAt ?? null,
+});
+
+/** Starts what is due. A writer whose last copy is still on its way gets a turn the next time. */
+export async function startDueBackups(now = new Date()): Promise<void> {
+  const folders = await db()
+    .select()
+    .from(driveFolders)
+    .where(and(isNotNull(driveFolders.autoHours), isNotNull(driveFolders.scriptUrl), isNotNull(driveFolders.checkedAt)));
+  for (const folder of folders) {
+    if (running.has(folder.userId)) continue;
+    try {
+      await startIfDue(folder, now);
+    } catch (error) {
+      if (error instanceof AppError) continue;
+      const e = error as { name?: string; code?: string };
+      console.error("automatic backup", e?.name, e?.code);
+    }
+  }
+}
+
+async function startIfDue(folder: Folder, now: Date) {
+  const { userId, autoHours } = folder;
+  if (!autoHours) return;
+  await failCutOff(userId);
+  const { last, failed } = await lastBackups(folder);
+  if (!isDue(timesOf(folder, autoHours, last, failed), now)) return;
+  if (last?.libraryState === (await libraryState(userId))) return;
+  if (failed) {
+    await retryTransfer(userId, failed.id);
+    return;
+  }
+  await startTransfer(userId, { kind: "backup", projectId: null }, true);
+}
+
+/**
+ * Runs when the writer's one place is taken. A password that can't be read is no reason to stop here: the copy is then
+ * stored as failed, because nobody is there to see the message.
+ */
+async function prepareAuto(userId: string) {
+  // It may have been switched off or disconnected since the scheduler looked.
+  const row = await folderRow(userId);
+  if (!row?.autoHours || !isLive(row)) throw new AppError("conflict", NOT_READY);
+  // Failures from before the last backup, or from another folder.
+  const old = await db()
+    .delete(transfers)
+    .where(and(eq(transfers.userId, userId), eq(transfers.status, "failed"), transfers.auto))
+    .returning({ id: transfers.id });
+  await removeWaiting(old);
+}
+
+const stateFor = async (userId: string, { kind, projectId }: Pick<Row, "kind" | "projectId">) =>
+  kind === "backup" && !projectId ? libraryState(userId) : null;
+
+/**
+ * A checksum that is another one after any change to what a backup holds. Postgres gives a row a new xmin with every
+ * change, so this also sees changes without a new date, such as an import, which keeps the dates of its file.
+ * Opening a book changes only last_opened_at, and that is no reason for a backup.
+ */
+async function libraryState(userId: string): Promise<string> {
+  const rows = (table: PgTable) => sql`count(*) || ' ' || coalesce(sum(${table}.xmin::text::bigint), 0)`;
+  const ofBooks = sql`join ${projects} on ${projects.id} = ${nodes.projectId} where ${projects.userId} = ${userId}`;
+  const parts = [
+    sql`select string_agg((to_jsonb(${projects}) - 'last_opened_at')::text, ' ' order by ${projects.id}) from ${projects} where ${projects.userId} = ${userId}`,
+    sql`select ${rows(nodes)} from ${nodes} ${ofBooks}`,
+    sql`select ${rows(documents)} from ${documents} join ${nodes} on ${nodes.id} = ${documents.nodeId} ${ofBooks}`,
+    sql`select ${rows(documentVersions)} from ${documentVersions} join ${documents} on ${documents.id} = ${documentVersions.documentId} join ${nodes} on ${nodes.id} = ${documents.nodeId} ${ofBooks}`,
+    sql`select ${rows(links)} from ${links} join ${entries} on ${entries.id} = ${links.entryId} where ${entries.userId} = ${userId}`,
+    ...[entries, goals, assets, writingDays, preferences].map(
+      (table) => sql`select ${rows(table)} from ${table} where ${table.userId} = ${userId}`,
+    ),
+  ].map((part) => sql`(${part})`);
+  const { rows: found } = await db().execute<{ state: string }>(sql`select md5(concat_ws('|', ${sql.join(parts, sql`, `)})) as state`);
+  return found[0].state;
 }
 
 /* ---- Files from the folder ---- */

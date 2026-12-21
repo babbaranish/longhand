@@ -2,9 +2,11 @@
 
 import { Columns2, Copy, Ellipsis, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { Doc, Transaction } from "yjs";
 import { Button, Dialog, Menu, type MenuItem, useToast } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { ago } from "@/components/ui/SaveStatus";
+import { sessions } from "@/lib/manuscript/browser";
 import type { Draft, TreeNode } from "@/lib/types";
 import { copyName, type DraftResult, isComing, MAX_NAME, nextName, sidesOf } from "./draft-list";
 import { DraftWords, icon, messageOf, PrimaryDialog, PrimaryMark } from "./parts";
@@ -48,13 +50,43 @@ export function DraftsPanel({ node, documentId, onOpen, onCompare, onChange }: {
     }
   }
 
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
+  /** Returns what says, once, whether the writer is still in the same place and has written nothing since. */
+  function watchWriter(): () => boolean {
+    // The address has the chapter, the draft and what is in the page's place.
+    const { search } = location;
+    const { doc } = sessions().view(documentId);
+    let wrote = false;
+    const onInput = () => { wrote = true; };
+    // Pasting and the toolbar change the text too. What arrives from the server or another window is not the writer's.
+    const onUpdate = (_update: Uint8Array, _origin: unknown, _doc: Doc, { local }: Transaction) => { wrote ||= local; };
+    document.addEventListener("input", onInput, true);
+    doc?.on("update", onUpdate);
+    return () => {
+      document.removeEventListener("input", onInput, true);
+      doc?.off("update", onUpdate);
+      return here.current && !wrote && location.search === search;
+    };
+  }
+
   async function add(copyOf?: Draft) {
     if (!drafts) return;
+    const stayed = watchWriter();
     try {
       const draft = await list.create(copyOf ? copyName(copyOf.name) : nextName(drafts), copyOf, copyOf && (() => sendText(copyOf.id)));
-      if (copyOf) toast(`Duplicated as “${draft.name}”`, { action: { label: "Open", run: () => onOpen(draft.id) } });
-      else onOpen(draft.id);
+      // On a slow line the writer may have gone on, and must not be taken away in the middle of a sentence.
+      if (!stayed()) {
+        toast(`${copyOf ? "Duplicated as" : "Added"} “${draft.name}”`, { action: { label: "Open", run: () => onOpen(draft.id) } });
+        return;
+      }
+      onOpen(draft.id);
+      if (copyOf) toast(`You are now in ${draft.name}`);
     } catch (error) {
+      stayed();
       toast(messageOf(error), { tone: "error" });
     }
   }

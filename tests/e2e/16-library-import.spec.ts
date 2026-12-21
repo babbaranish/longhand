@@ -17,7 +17,7 @@ import { closeTool, manuscript, openTool, UNREACHABLE } from "./workspace";
 
 const PHONE = { width: 375, height: 812 };
 const link = (page: Page, title: string) => page.getByRole("link", { name: title, exact: true });
-const importer = (page: Page) => page.getByRole("dialog", { name: "Import" });
+const importer = (page: Page) => page.getByRole("dialog", { name: "Import or restore" });
 /** The message of the dialog itself: the app's passing messages have an empty alert of their own in there. */
 const problem = (dialog: Locator) => dialog.getByRole("alert").filter({ hasText: /\S/ });
 const shoot = (page: Page, name: string) => page.screenshot({ path: `${SCREENS_DIR}/${name}.png`, animations: "disabled" });
@@ -33,7 +33,7 @@ async function bytesOf(api: Api, path: string): Promise<Buffer> {
 
 async function openImport(page: Page) {
   if (new URL(page.url(), "http://x").pathname !== "/") await page.goto("/");
-  await page.getByRole("button", { name: "Import a book" }).click();
+  await page.getByRole("button", { name: "Import or restore" }).click();
   await expect(importer(page).getByRole("button", { name: "Choose a file" })).toBeFocused();
 }
 
@@ -212,10 +212,15 @@ test("a Longhand file of one book: keep both, replace and skip", async ({ page, 
   const dialog = importer(page);
   await expect(dialog.getByText("Already on your shelf")).toBeVisible();
   await expect(dialog.getByText(`${before.project.wordCount} words, 2 chapters`).first()).toBeVisible();
-  await expect(dialog.getByLabel("Keep both")).toBeChecked();
+  await expect(dialog.getByText("1 other draft, ")).toBeVisible();
+  // Nothing has changed since, so nothing is added unless the writer wants it.
+  await expect(dialog.getByText("Same as now")).toBeVisible();
+  await expect(dialog.getByLabel("Skip")).toBeChecked();
+  await expect(dialog.getByRole("button", { name: "Add to shelf" })).toBeDisabled();
+  await dialog.getByLabel("Keep both").check();
   await shoot(page, "import-keep-both-1440");
   await dialog.getByRole("button", { name: "Add to shelf" }).click();
-  await expect(dialog.getByText(`“${title}” is on your shelf`)).toBeVisible();
+  await expect(dialog.getByText(`“${title} (imported)” is on your shelf`)).toBeVisible();
   await dialog.getByRole("link", { name: "Open the book" }).click();
   await expect(page).toHaveURL(/\/projects\//);
   const copyId = /projects\/([0-9a-f-]{36})/.exec(page.url())![1];
@@ -233,7 +238,8 @@ test("a Longhand file of one book: keep both, replace and skip", async ({ page, 
   await api.call("PATCH", `/api/projects/${book.id}`, { synopsis: "Changed since." });
   await openImport(page);
   await give(page, file.name, file.bytes);
-  await dialog.getByLabel("Replace").check();
+  await expect(dialog.getByText("Same as now")).toHaveCount(0);
+  await expect(dialog.getByLabel("Replace")).toBeChecked();
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog.getByRole("heading", { name: `Replace “${title}”?` })).toBeVisible();
   await expect(dialog.getByText("moves to Deleted")).toBeVisible();
@@ -256,10 +262,10 @@ test("a Longhand file of one book: keep both, replace and skip", async ({ page, 
   // Skip adds nothing, and says so.
   await openImport(page);
   await give(page, file.name, file.bytes);
-  await dialog.getByLabel("Skip").check();
+  await expect(dialog.getByLabel("Skip")).toBeChecked();
   await expect(dialog.getByText("Nothing is chosen yet.")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Add to shelf" })).toBeDisabled();
-  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
   expect(await api.call<Project[]>("GET", "/api/projects?view=active")).toHaveLength(shelf.length);
 });
@@ -345,6 +351,7 @@ test("a chapter with 60 lists inside each other keeps every word, twice over", a
     const file = await bytesOf(api, `/api/projects/${from}/backup`);
     await openImport(page);
     await give(page, "deep.longhand", file);
+    await importer(page).getByLabel("Keep both").check();
     await importer(page).getByRole("button", { name: "Add to shelf" }).click();
     await importer(page).getByRole("link", { name: "Open the book" }).click();
     await expect(manuscript(page)).toContainText("level60.");
@@ -373,15 +380,23 @@ test("the whole library, out of Settings and back into an empty shelf", async ({
   };
   const restore = async (file: { name: string; bytes: Buffer }, loose: boolean) => {
     await api.startFresh();
-    await openImport(page);
+    await page.goto("/");
+    const cover = (await page.getByRole("button", { name: /^Start (your first|a new) book/ }).boundingBox())!;
+    expect(cover.width).toBeGreaterThan(200);
+    expect(cover.height).toBeGreaterThan(cover.width);
+    if (!loose) await shoot(page, "shelf-empty-1440");
+    await page.getByRole("button", { name: "Restore a backup" }).click();
     await give(page, file.name, file.bytes);
     const dialog = importer(page);
-    // Books deleted in earlier tests are in the file as well.
-    await expect(dialog.getByRole("checkbox", { name: new RegExp(`^${first}(?!.*deleted)`) })).toBeChecked();
+    const books = dialog.getByRole("group", { name: "Books in this file" }).getByRole("checkbox");
+    await expect(books).toHaveCount(2);
+    for (const title of [first, other]) await expect(books.and(dialog.getByRole("checkbox", { name: new RegExp(`^${title}`) }))).toBeChecked();
+    // Books deleted in earlier tests are in the file as well, on their own and not chosen.
+    for (const box of await dialog.getByRole("group", { name: /^In Deleted when/ }).getByRole("checkbox").all()) await expect(box).not.toBeChecked();
     await expect(dialog.getByText(/belongs? to no book/)).toHaveCount(loose ? 1 : 0);
     if (loose) await shoot(page, "import-library-1440");
     await dialog.getByRole("button", { name: "Add to shelf" }).click();
-    await expect(dialog.getByText("on your shelf")).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByText("2 books are on your shelf")).toBeVisible({ timeout: 60_000 });
     await dialog.getByRole("button", { name: "Done" }).click();
     await expect(link(page, first)).toBeVisible();
     await expect(link(page, other)).toBeVisible();
@@ -457,7 +472,9 @@ test("damaged and foreign files are refused with words that help", async ({ page
     await give(page, name, Buffer.from(content));
     await expect(problem(importer(page))).toContainText(words);
   };
-  await says("changed.longhand", turned, /nothing was added/);
+  await says("changed.longhand", turned, /nothing was added.*Your books here are not changed\. Try an older backup\./);
+  await expect(importer(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(importer(page).getByRole("button", { name: "Choose another file" })).toBeFocused();
   await shoot(page, "import-damaged-1440");
   await says("cut.longhand", bytes.subarray(0, bytes.length - 300), "it did not arrive complete");
   await says("letter.longhand", "Dear Ana", "This is not a Longhand file");
@@ -596,6 +613,8 @@ test.describe("Google Drive", () => {
     await dialog.getByLabel("Web app URL").fill(SCRIPT_URL);
     await dialog.getByRole("button", { name: "Check" }).click();
     await expect(dialog.getByText("Connected to “Novel backups”")).toBeVisible();
+    // With a time chosen, a first backup would be due at once and add a file of its own.
+    await dialog.getByLabel("Automatic backup").selectOption({ label: "Off" });
   }
 
   test("the three steps check what is typed, and say what is wrong", async ({ page, context, allowed }) => {
@@ -649,9 +668,28 @@ test.describe("Google Drive", () => {
     await expect(dialog.getByText("Connected to “Novel backups”")).toBeVisible();
     await expect(dialog.getByText("Other people can open this folder.")).toBeVisible();
     await shoot(page, "drive-shared-1440");
+    await dialog.getByLabel("Automatic backup").selectOption({ label: "Off" });
     await dialog.getByRole("button", { name: "Done" }).click();
-    await expect(page.getByText("Other people can open this folder.")).toBeVisible();
+    await expect(page.getByText("Other people can open this folder.").filter({ visible: true })).toBeVisible();
     await expect(page.getByRole("link", { name: /Novel backups/ })).toHaveAttribute("href", `https://drive.google.com/drive/folders/${FOLDER}`);
+  });
+
+  test("the time for automatic backup is kept", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto("/settings#backup");
+    await page.getByRole("button", { name: "Connect Google Drive" }).click();
+    await connect(page);
+    await setup(page).getByRole("button", { name: "Done" }).click();
+    await expect(setup(page)).toHaveCount(0);
+    // The closed dialog stays in the page, with a field of the same name.
+    const auto = page.getByLabel("Automatic backup").filter({ visible: true });
+    await expect(auto).toHaveValue("");
+    await auto.selectOption({ label: "Every 6 hours" });
+    await expect(page.getByText(/^Saved\./)).toBeVisible();
+    await page.reload();
+    await expect(auto.locator("option:checked")).toHaveText("Every 6 hours");
+    await auto.selectOption({ label: "Off" });
+    await expect(page.getByText(/^Saved\./)).toBeVisible();
   });
 
   test("back up, fail, retry, restore, import a Word file and disconnect", async ({ page, context, api, allowed }) => {
@@ -662,16 +700,18 @@ test.describe("Google Drive", () => {
     const book = await richBook(api, title, noise);
     const before = await contents(api, book.id);
 
-    // The first press sets Google Drive up and then goes on with the backup that was asked for.
+    // Until Google Drive is set up, that is the only thing to press.
     await page.goto(`/projects/${book.id}/details`);
     const box = page.getByRole("group", { name: /to Google Drive/ });
-    await box.getByRole("button", { name: "Back up this book" }).click();
+    await expect(box.getByRole("button")).toHaveCount(1);
+    await box.getByRole("button", { name: "Set up Google Drive" }).click();
     await connect(page);
     google.intercept = async (url) => {
       if (url.host === "www.googleapis.com") await new Promise((done) => setTimeout(done, 1_800));
       return undefined;
     };
     await setup(page).getByRole("button", { name: "Done" }).click();
+    await box.getByRole("button", { name: "Back up this book" }).click();
     await expect(box.getByRole("progressbar")).toBeVisible();
     await expect(box.getByText(/MB of \d/)).toBeVisible();
     await box.scrollIntoViewIfNeeded();
@@ -702,7 +742,7 @@ test.describe("Google Drive", () => {
     google.add("Chapters from Ana.docx", wordFile(styled("berschrift1", "The Sea") + p(t("She left."))), { mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
     google.add("photo.jpg", Buffer.from("x"), { mimeType: "image/jpeg" });
     await page.setViewportSize(PHONE);
-    await page.getByRole("button", { name: "Restore or import from the folder" }).click();
+    await page.getByRole("button", { name: "Restore from Google Drive" }).click();
     await expect(page.getByRole("button", { name: /^Open ?: Chapters from Ana.docx$/ })).toBeVisible();
     await expect(page.getByText("photo.jpg")).toHaveCount(0);
     await page.getByRole("button", { name: /^Open ?: Chapters from Ana.docx$/ }).scrollIntoViewIfNeeded();
@@ -714,7 +754,7 @@ test.describe("Google Drive", () => {
     await expect(dialog.getByText("An earlier copy")).toBeVisible({ timeout: 30_000 });
     await dialog.getByRole("button", { name: "Add to shelf" }).click();
     await dialog.getByRole("button", { name: "Done" }).click();
-    await expect(page.getByText("Done. 1 book is now on your shelf.")).toBeVisible();
+    await expect(page.getByText("1 book is on your shelf.")).toBeVisible();
     const [back] = await api.call<Project[]>("GET", "/api/projects?view=active");
     expect(await contents(api, back.id)).toEqual(before);
     await page.getByRole("button", { name: /^Open ?: Chapters from Ana.docx$/ }).click();
@@ -729,7 +769,8 @@ test.describe("Google Drive", () => {
     await expect(page.getByRole("button", { name: "Connect Google Drive" })).toBeVisible();
     expect(google.files).toHaveLength(5);
     await page.goto(`/projects/${back.id}/details`);
-    await box.getByRole("button", { name: "Back up this book" }).click();
+    await expect(box.getByRole("button", { name: "Back up this book" })).toHaveCount(0);
+    await box.getByRole("button", { name: "Set up Google Drive" }).click();
     await expect(setup(page)).toBeVisible();
   });
 });

@@ -93,7 +93,7 @@ export type BookFile = z.output<typeof bookFile>;
 export const libraryFile = z.strictObject({
   entries: z.array(entry).max(MAX_ENTRIES),
   goals: z.array(goal).max(1_000),
-  /** Kept for the writer's own use. Never read back. */
+  /** Each one is checked as a change in Settings is, at the moment it is brought back. */
   preferences: z.record(z.string(), z.unknown()),
 });
 export type LibraryFile = z.output<typeof libraryFile>;

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { acceptDay, autoVersionsToPrune, needsAutoVersion } from "@/server/manuscript/policy";
+import { localDay } from "@/lib/words";
+import { acceptDay, autoVersionsToPrune, needsAutoVersion, writerDay } from "@/server/manuscript/policy";
+import { utcOffset } from "@/server/http";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -17,6 +19,16 @@ describe("acceptDay", () => {
     expect(acceptDay("2026-06-12", at)).toBe("2026-06-15");
     expect(acceptDay("2027-06-15", at)).toBe("2026-06-15");
     expect(acceptDay("nonsense", at)).toBe("2026-06-15");
+  });
+});
+
+describe("writerDay", () => {
+  const sent = (value?: string) => utcOffset(new Request("http://x.invalid", { headers: value === undefined ? {} : { "X-Utc-Offset": value } }));
+
+  it("is the day in the writer's time zone, or the server's own when the browser did not say", () => {
+    const late = new Date("2026-06-15T20:00:00Z");
+    expect([sent("-330"), sent("0"), sent("480")].map((offset) => writerDay(late, offset))).toEqual(["2026-06-16", "2026-06-15", "2026-06-15"]);
+    for (const nonsense of [undefined, "", "soon", "1e9", "99999"]) expect(writerDay(late, sent(nonsense))).toBe(localDay(late));
   });
 });
 

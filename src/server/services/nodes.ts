@@ -7,6 +7,7 @@ import type { nodeCreate, nodeMove, nodeUpdate } from "@/lib/validation";
 import { db, type Db, type Tx } from "../db";
 import { documents, nodes, projects } from "../db/schema";
 import { AppError, notFound } from "../errors";
+import { countDrafts } from "./documents";
 import { firstDraft } from "./drafts";
 import { getProject } from "./projects";
 import { refuseUnseen } from "./unseen";
@@ -169,7 +170,12 @@ export async function createNode(userId: string, input: z.output<typeof nodeCrea
 }
 
 /** Changes title, summary, notes, status and deletion. Deleting hides the node and its live children with one timestamp. */
-export async function updateNode(userId: string, nodeId: string, input: z.output<typeof nodeUpdate>): Promise<TreeNode> {
+export async function updateNode(
+  userId: string,
+  nodeId: string,
+  input: z.output<typeof nodeUpdate>,
+  offset?: number,
+): Promise<TreeNode> {
   const { deleted, was, ...fields } = input;
   const { projectId } = await loadNode(db(), userId, nodeId);
   return db().transaction(async (tx) => {
@@ -180,13 +186,16 @@ export async function updateNode(userId: string, nodeId: string, input: z.output
     refuseUnseen(node, fields, was);
 
     const now = new Date();
+    const count = (ids: string[], gone: boolean) =>
+      countDrafts(tx, { userId, projectId, offset }, and(inArray(nodes.id, ids), isNull(documents.deletedAt)), gone);
     if (deleted === true) {
       const all = await loadProjectNodes(tx, projectId);
       const ids = [node.id, ...subtree(all, node.id).filter((n) => !n.deletedAt).map((n) => n.id)];
       await tx.update(nodes).set({ deletedAt: now, updatedAt: now }).where(inArray(nodes.id, ids));
+      await count(ids, true);
       await refresh(tx, projectId);
     } else if (deleted === false && node.deletedAt) {
-      await restore(tx, await loadProjectNodes(tx, projectId), node);
+      await count(await restore(tx, await loadProjectNodes(tx, projectId), node), false);
       await refresh(tx, projectId);
     }
 
@@ -201,9 +210,9 @@ export async function updateNode(userId: string, nodeId: string, input: z.output
 
 /**
  * Brings back a node and the children deleted with it (same timestamp). A parent that is still deleted comes back
- * too, unless the node can sit at top level.
+ * too, unless the node can sit at top level. Returns the ids of all that came back.
  */
-async function restore(tx: Tx, all: NodeRow[], node: NodeRow) {
+async function restore(tx: Tx, all: NodeRow[], node: NodeRow): Promise<string[]> {
   const byId = new Map(all.map((n) => [n.id, n]));
   const revived = new Map<string, NodeRow>();
   const revive = (row: NodeRow) => {
@@ -232,6 +241,7 @@ async function restore(tx: Tx, all: NodeRow[], node: NodeRow) {
   const final = all.map((n) => revived.get(n.id) ?? n);
   const groups = new Map([...revived.values()].map((r) => [`${r.parentId}|${r.section}|${r.kind === "plot"}`, r] as const));
   for (const r of groups.values()) await renumber(tx, siblingsOf(live(final), r.parentId, r.section, r.kind));
+  return [...revived.keys()];
 }
 
 export async function moveNode(userId: string, nodeId: string, input: z.output<typeof nodeMove>): Promise<TreeNode[]> {

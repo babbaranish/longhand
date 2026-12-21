@@ -390,8 +390,8 @@ test("undo, redo, paste, cut and replace all count at once, and everyone agrees 
   await expect(goalText(page, "Finish the book")).toBeVisible();
   const before = await numbers(page);
   const text = page.getByRole("textbox", { name: /^Chapter 2/ });
-  const check = async (by: number, today = Math.max(0, by)) => {
-    const wanted = Object.fromEntries(Object.entries(before).map(([key, n]) => [key, n + (key === "daily" || key === "weekly" ? today : by)]));
+  const check = async (by: number) => {
+    const wanted = Object.fromEntries(Object.entries(before).map(([key, n]) => [key, n + by]));
     await expect.poll(() => numbers(page), { timeout: 3000, intervals: [50] }).toEqual(wanted);
   };
   await page.evaluate(() => navigator.clipboard.writeText(`${"lorem ".repeat(1000)}`));
@@ -401,7 +401,7 @@ test("undo, redo, paste, cut and replace all count at once, and everyone agrees 
   await page.keyboard.press("Meta+v");
   await check(1000);
   await page.keyboard.press("Meta+z");
-  await check(0, 0);
+  await check(0);
   await page.keyboard.press("Meta+Shift+z");
   await check(1000);
   await page.waitForTimeout(3000);
@@ -410,20 +410,20 @@ test("undo, redo, paste, cut and replace all count at once, and everyone agrees 
   expect(server).toBe(1004);
   await page.keyboard.press("Meta+a");
   await page.keyboard.press("Meta+x");
-  await check(-4, 1000);
-  // Saved or not, the words of today are never taken away again.
+  await check(-4);
+  // The same once it is saved: the four words were written today too.
   await page.waitForTimeout(3000);
-  await check(-4, 1000);
+  await check(-4);
   await page.keyboard.press("Meta+z");
   await page.waitForTimeout(3000);
   const last = await numbers(page);
-  expect(last).toMatchObject({ line: 1004, lineBook: 1007, chapter: 1004, act: 1004, railBook: 1007, book: 1007, chapterGoal: 1004 });
+  expect(last).toMatchObject({ line: 1004, lineBook: 1007, chapter: 1004, act: 1004, railBook: 1007, book: 1007, chapterGoal: 1004, daily: before.daily + 1000, weekly: before.weekly + 1000 });
 
   // Replace in the whole book: every "lorem" becomes two words.
   await openTool(page, "Search");
   await page.getByRole("button", { name: "Whole book" }).click();
   await page.getByRole("searchbox").or(page.getByLabel("Find", { exact: true })).first().fill("lorem");
-  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("button", { name: "Show replace", exact: true }).click();
   await page.getByLabel("Replace with").fill("lorem ipsum");
   await page.getByRole("button", { name: /^Replace 1,?000 in 1 chapter/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: /^Replace 1,?000 in 1 chapter/ }).click();
@@ -1029,7 +1029,7 @@ for (const width of [375, 768]) {
         over = page.getByRole("dialog", { name: "Replace in chapters" });
         await drawer.getByRole("button", { name: "Whole book" }).click();
         await drawer.getByRole("searchbox").or(drawer.getByLabel("Find", { exact: true })).first().fill("tide");
-        await drawer.getByRole("button", { name: "Replace", exact: true }).click();
+        await drawer.getByRole("button", { name: "Show replace", exact: true }).click();
         await drawer.getByRole("button", { name: "Replace 1 in 1 chapter" }).click();
       }
       await expect(over).toBeVisible();

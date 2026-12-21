@@ -9,6 +9,7 @@ import { Toolbar } from "@/components/editor/Toolbar";
 import { CommentsPanel } from "@/components/panels/CommentsPanel";
 import { Button, IconButton, Menu, SaveStatus, Select, Sheet, Switch, useToast } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
+import { isKept } from "@/components/ui/SaveStatus";
 import { selectCommentAtCaret, startComment } from "@/lib/comments/extension";
 import type { Change, Comparison } from "@/lib/compare/diff";
 import { CompareMarks, hideMarks, showComparison, type SideName, startOf } from "@/lib/compare/extension";
@@ -18,7 +19,7 @@ import { useDocument } from "@/lib/manuscript/use-document";
 import type { Draft, Preferences, TreeNode } from "@/lib/types";
 import { DeletedDraft } from "./DeletedDraft";
 import { type DraftResult, isComing } from "./draft-list";
-import { DraftWords, icon, messageOf, PrimaryDialog, PrimaryMark } from "./parts";
+import { DraftWords, icon, Legend, messageOf, PrimaryDialog, PrimaryMark } from "./parts";
 import { useComparison } from "./use-comparison";
 import { useDrafts } from "./use-drafts";
 
@@ -237,7 +238,7 @@ export function CompareView({ node, left, right, preferences, onSwap, onOpen, on
             ))}
           </div>
         )}
-        {show && found.length > 0 && <Legend />}
+        {show && found.length > 0 && <Legend left="the left draft" right="the right draft" />}
       </header>
       <div className={cx("z-10 shrink-0 border-line bg-page md:border-b md:py-1 print:hidden", comments && "max-md:hidden")}>
         <Toolbar key={side} editor={active} items={preferences.toolbar} projectId={node.projectId} />
@@ -336,17 +337,11 @@ export function CompareView({ node, left, right, preferences, onSwap, onOpen, on
   );
 }
 
-/** What the marks mean, drawn as they are in the text. */
-const Legend = () => (
-  <ul aria-label="What the marks mean" className="flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-ink-soft short:hidden">
-    <li><span className="compare-words compare-removed text-ink">Struck through</span> only in the left draft</li>
-    <li><span className="compare-words compare-added text-ink">Underlined</span> only in the right draft</li>
-    <li><span aria-hidden="true" className="mr-1.5 inline-block h-3 border-l-2 border-line-strong align-[-0.15em]" />Line in the margin: a changed paragraph</li>
-  </ul>
-);
-
 /** Its own component, so that saving redraws nothing else. */
-const DraftSave = ({ documentId }: { documentId: string }) => <SaveStatus info={useDocument(documentId).save} className="min-w-0" />;
+const DraftSave = ({ documentId }: { documentId: string }) => {
+  const { save } = useDocument(documentId);
+  return <SaveStatus info={save} kept={isKept(save)} className="min-w-0" />;
+};
 
 function DraftText({ documentId, label, projectId, preferences, onReady }: {
   documentId: string;

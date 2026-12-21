@@ -2,7 +2,7 @@ import { browserStorage, hasCopies } from "@/components/details/draft-copies";
 import { api, ApiError } from "@/lib/api";
 import { hasUnsavedEntries } from "@/lib/entry-draft";
 import { hasUnsavedLocalText, syncLeftovers } from "@/lib/manuscript/local";
-import type { ApiErrorBody, DriveStatus, ExportFormat, Transfer, TransferKind } from "@/lib/types";
+import type { ApiErrorBody, AutoBackupHours, DriveFile, DriveStatus, ExportFormat, Transfer, TransferKind } from "@/lib/types";
 import type { DriveCheck } from "@/server/services/drive";
 
 export type { DriveCheck };
@@ -10,6 +10,65 @@ export type { DriveCheck };
 export const getDrive = () => api<DriveStatus | null>("/api/drive");
 export const isConnected = (status: DriveStatus | null): status is DriveStatus =>
   Boolean(status?.scriptUrl && status.checkedAt);
+
+/** What the last page of the setup starts with: once a day, unless there was a connection already. Then "off" was a choice. */
+export const firstAutoHours = (before: DriveStatus | null, now: DriveStatus): AutoBackupHours | null =>
+  isConnected(before) ? now.autoHours : (now.autoHours ?? 24);
+
+export async function setAutoBackup(autoHours: AutoBackupHours | null): Promise<DriveStatus> {
+  try {
+    return await api<DriveStatus>("/api/drive", { method: "PATCH", body: { autoHours } });
+  } catch (caught) {
+    // api()'s own words for this are about text that is kept in the browser, which a setting is not.
+    const why =
+      caught instanceof ApiError && caught.code !== "offline" ? caught.message : "Longhand can't reach the server. Try again when it's back.";
+    throw new Error(`Automatic backup was not changed. ${why}`);
+  }
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** When the next automatic backup comes, or null when they are off. */
+export function nextBackupText({ nextBackupAt, lastBackupAt }: DriveStatus, now = new Date()): string | null {
+  if (!nextBackupAt) return null;
+  const next = new Date(nextBackupAt);
+  // Without anything new it stays due, and nothing starts.
+  if (next <= now) return `Due now, it starts within a few minutes${lastBackupAt ? " if anything has changed" : ""}.`;
+  const soon = next.getTime() - now.getTime() < 6 * DAY;
+  const at = next.toLocaleString(undefined, {
+    weekday: "short", hour: "numeric", minute: "2-digit", ...(!soon && { day: "numeric", month: "short" }),
+  });
+  return `Next one around ${at}.`;
+}
+
+/** The file a copy became. Names go to the minute, so of two with the same name it is the one saved nearest in time. */
+export function fileOf(transfer: Transfer, files: DriveFile[]): DriveFile | undefined {
+  const away = (file: DriveFile) => Math.abs(Date.parse(file.modifiedAt) - Date.parse(transfer.finishedAt ?? transfer.createdAt));
+  return files.filter((file) => file.name === transfer.fileName).sort((a, b) => away(a) - away(b))[0];
+}
+
+const LAST_DOWNLOAD = "longhand:last-download";
+
+/** When everything was last downloaded in this browser. null for never, undefined when the browser does not keep it. */
+export function lastDownload(): string | null | undefined {
+  try {
+    return localStorage.getItem(LAST_DOWNLOAD);
+  } catch {
+    return undefined;
+  }
+}
+
+export function rememberDownload() {
+  try {
+    localStorage.setItem(LAST_DOWNLOAD, new Date().toISOString());
+  } catch {
+    // Storage can be full or turned off. The page then says nothing about the last time.
+  }
+}
+
+/** A month without a download, or none at all. */
+export const downloadIsOld = (last: string | null, now = new Date()) =>
+  last === null || now.getTime() - Date.parse(last) > 30 * DAY;
 
 /** Google's words for a folder that more people than its owner can open. */
 export const isShared = (sharing: string) => sharing.startsWith("ANYONE") || sharing.startsWith("DOMAIN");

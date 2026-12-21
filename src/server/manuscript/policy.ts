@@ -10,6 +10,10 @@ export function acceptDay(day: string, now = new Date()): string {
   return Math.abs(Date.parse(day) - Date.parse(today)) <= 2 * DAY ? day : today;
 }
 
+/** The writer's local day at a moment, from what `getTimezoneOffset` says in their browser. Without it, the server's own. */
+export const writerDay = (at: Date, offset = at.getTimezoneOffset()): string =>
+  new Date(at.getTime() - offset * MINUTE).toISOString().slice(0, 10);
+
 /** How many of `words` are missing from `others`. Moved words are not missing. */
 function countMissing(words: string[], others: string[]): number {
   const left = new Map<string, number>();
@@ -26,7 +30,7 @@ function countMissing(words: string[], others: string[]): number {
 const split = (text: string) => text.split(/\s+/).filter(Boolean);
 
 /** Fewer words than this can be lost for good when they are typed and removed between two versions. */
-const WORTH_KEEPING = 20;
+export const WORTH_KEEPING = 20;
 
 /**
  * Whether the text about to be overwritten must be kept as an automatic version: every 10 minutes, and whenever words

@@ -22,6 +22,13 @@
       "when": 1797755222433,
       "tag": "0002_drafts_goals_outline",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797839373071,
+      "tag": "0003_automatic_backup",
+      "breakpoints": true
     }
   ]
 }

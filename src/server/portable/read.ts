@@ -88,6 +88,8 @@ export class Backup {
   }
   has = (name: string): boolean => this.places.has(name);
   hasImage = (id: string): boolean => this.has(imageName(id));
+  /** The checksum of an image, which every read is held to. */
+  imageSum = (id: string): string | undefined => this.manifest.entries[imageName(id)]?.sha256;
   close = () => this.file.close();
 
   static async open(path: string): Promise<Backup> {

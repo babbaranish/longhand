@@ -1,7 +1,9 @@
 import { Editor } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import { manuscriptExtensions } from "@/lib/editor/extensions";
 import { SearchHighlight } from "@/lib/editor/search-highlight";
+import { openLive, settle } from "./live";
 
 const query = (text: string) => ({ query: text, matchCase: false, wholeWord: false });
 function open(...paragraphs: string[]) {
@@ -78,5 +80,49 @@ describe("SearchHighlight", () => {
     expect(counter(editor).count).toBe(2);
     editor.commands.nextMatch();
     expect(editor.state.selection.from).toBe(8);
+  });
+
+  it("goes to a match by its number, and to the last one when there are fewer", () => {
+    const editor = open("cat one", "cat two, cat three");
+    editor.commands.setSearch(query("cat"));
+    editor.commands.goToMatch(2);
+    expect(counter(editor)).toEqual({ count: 3, index: 2 });
+    editor.commands.goToMatch(0);
+    expect(counter(editor).index).toBe(0);
+    editor.commands.goToMatch(9);
+    expect(counter(editor).index).toBe(2);
+    editor.commands.setSearch(query("dog"));
+    expect(editor.commands.goToMatch(0)).toBe(false);
+  });
+
+  it("keeps capitals unless match case is on", () => {
+    const editor = open("The cat. THE CAT.");
+    editor.commands.setSearch(query("the cat"));
+    editor.commands.replaceCurrent("a dog");
+    editor.commands.replaceCurrent("a dog");
+    expect(editor.getText()).toBe("A dog. A DOG.");
+    editor.commands.setSearch({ ...query("A dog"), matchCase: true });
+    editor.commands.replaceCurrent("the cat");
+    expect(editor.getText()).toBe("the cat. A DOG.");
+  });
+
+  it("replaces every match in one undo step", async () => {
+    const editor = openLive(new Y.Doc(), [SearchHighlight]);
+    await settle();
+    editor.commands.setContent({ type: "doc", content: [
+      { type: "paragraph", content: [{ type: "text", text: "Cat and cat" }] },
+      { type: "paragraph", content: [
+        { type: "text", text: "a " }, { type: "text", text: "c", marks: [{ type: "bold" }] }, { type: "text", text: "at, CAT" },
+      ] },
+    ] });
+    editor.commands.setSearch(query("cat"));
+    editor.commands.replaceAllMatches("cats");
+    expect(editor.getText()).toBe("Cats and cats\n\na cats, CATS");
+    expect(counter(editor).count).toBe(4);
+    editor.commands.undo();
+    expect(editor.getText()).toBe("Cat and cat\n\na cat, CAT");
+    editor.commands.replaceAllMatches("");
+    expect(editor.getText()).toBe(" and \n\na , ");
+    expect(editor.commands.replaceAllMatches("x")).toBe(false);
   });
 });

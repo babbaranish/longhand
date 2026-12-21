@@ -4,6 +4,13 @@
  */
 .sheet { position: relative; flex: 1 1 var(--sheet); min-inline-size: 0; background: var(--page); }
 .table { display: none; }
+/* However short the chapter is, its text reaches down to the links below it, so a click or tap anywhere there writes. */
+@media not print {
+  .sheet:has(> :global(.manuscript-page)) { display: flex; flex-direction: column; }
+  .sheet:has(> :global(.manuscript-page)) > :not(h1) { inline-size: 100%; }
+  .sheet > :global(.manuscript-page), .sheet > :global(.manuscript-page > :has(> .manuscript)) { display: flex; flex-direction: column; flex: 1 0 auto; }
+  .sheet > :global(.manuscript-page > * > .manuscript) { flex: 1 0 auto; }
+}
 
 @media (width >= 64rem) {
   .sheet { box-shadow: 4px 0 10px -6px var(--shadow); }

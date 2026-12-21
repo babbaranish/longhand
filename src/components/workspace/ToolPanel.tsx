@@ -3,7 +3,7 @@
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import { History, Layers, ListTree, MessageSquareText, Search, SpellCheck, StickyNote, Target, Users, X, type LucideIcon } from "lucide-react";
 import dynamic from "next/dynamic";
-import { Component, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import type { DraftResult } from "@/components/drafts/draft-list";
 import { useDrafts } from "@/components/drafts/use-drafts";
 import { IconButton } from "@/components/ui";
@@ -77,6 +77,9 @@ export interface ToolProps {
   onPreferences(patch: Partial<Preferences>): Promise<boolean>;
   onTargetWords(words: number | null): void;
   onOpenHit(id: string): void;
+  onCloseSearch(): void;
+  /** what was selected in the text when the writer asked to search */
+  selectedText: string;
   onReplaced(nodeIds: string[]): void;
   onOpenDraft(documentId: string): void;
   onCompare(left: string, right: string): void;
@@ -116,6 +119,7 @@ function Content({ tool, ...p }: ToolProps & { tool: Panel }) {
         <SearchTool
           find={p.find} projectId={projectId} editor={p.editor} documentId={p.documentId}
           onOpenNode={p.onOpenHit} onBeforeReplace={p.sendText} onReplaced={p.onReplaced}
+          onClose={p.onCloseSearch} selectedText={p.selectedText}
         />
       );
     case "checks":
@@ -178,8 +182,15 @@ export function ToolPanel({ arrivals, onClose, ...props }: ToolProps & { tool: P
   useEffect(() => {
     if (arrivals && atHeading) heading.current?.focus();
   }, [arrivals, atHeading]);
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    // Words in a field are not to be lost by it, and a dialog closes alone.
+    if ((event.target as Element).closest("input, textarea, select, dialog")) return;
+    event.preventDefault();
+    onClose();
+  }
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" onKeyDown={onKeyDown}>
       <div className="flex shrink-0 items-center justify-between py-2 pr-2 pl-4">
         <h2 ref={heading} id="tool-title" tabIndex={-1} className="text-sm font-semibold outline-none">{toolLabel(props.tool)}</h2>
         <IconButton label="Close" onClick={onClose}><X aria-hidden="true" size={18} strokeWidth={1.75} /></IconButton>

@@ -5,10 +5,12 @@ import { type EditorState, NodeSelection, Plugin, TextSelection, type Transactio
 import StarterKit from "@tiptap/starter-kit";
 import type * as Y from "yjs";
 import { YJS_FIELD } from "@/lib/types";
+import { fillBlank } from "./blank";
 import { CommentMark } from "./comment";
 import { Link } from "./link";
 import { cleanPastedHtml } from "./paste";
 import { Typography } from "./typography";
+import { UndoSteps } from "./undo-steps";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -194,6 +196,20 @@ const KeepSelectedBlocks = Extension.create({
   },
 });
 
+/** Undo, or another window, can take the last block away. Before the editor hears of it there is a blank one again. */
+const AlwaysABlock = Extension.create<{ document: Y.Doc | null }>({
+  name: "alwaysABlock",
+  addOptions: () => ({ document: null }),
+  onBeforeCreate() {
+    const { document } = this.options;
+    if (!document) return;
+    const fill = () => fillBlank(document);
+    fill();
+    document.on("beforeObserverCalls", fill);
+    this.editor.on("destroy", () => document.off("beforeObserverCalls", fill));
+  },
+});
+
 /** The manuscript's schema and editing rules. Without a document it has its own undo history. */
 export function manuscriptExtensions(doc?: Y.Doc): Extensions {
   return [
@@ -219,6 +235,8 @@ export function manuscriptExtensions(doc?: Y.Doc): Extensions {
     KeepSelectedBlocks,
     Typography,
     CleanPaste,
-    ...(doc ? [Collaboration.configure({ document: doc, field: YJS_FIELD })] : []),
+    ...(doc
+      ? [AlwaysABlock.configure({ document: doc }), Collaboration.configure({ document: doc, field: YJS_FIELD }), UndoSteps]
+      : []),
   ];
 }

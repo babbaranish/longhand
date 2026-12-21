@@ -1,17 +1,19 @@
 import "server-only";
-import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { toBase64 } from "@/lib/base64";
 import type { DocumentState, SyncResponse } from "@/lib/types";
 import { countWords } from "@/lib/words";
 import { db, type Tx } from "@/server/db";
 import { documents, documentVersions, nodes, projects, writingDays } from "@/server/db/schema";
 import { notFound } from "@/server/errors";
-import { acceptDay, autoVersionsToPrune, needsAutoVersion } from "@/server/manuscript/policy";
+import { acceptDay, autoVersionsToPrune, needsAutoVersion, WORTH_KEEPING, writerDay } from "@/server/manuscript/policy";
 import { diffFor, hiddenText, mergeUpdates, needsResend, removesText, sameText, toPlainText } from "@/server/manuscript/yjs";
+import { dayWords } from "./stats";
 import { keepLateWords, LATE_NAME, snapshot } from "./versions";
 
 /** Old versions removed in one save at most, so that a save never has to wait for a long clean-up. */
 const PRUNE_LIMIT = 200;
+const DAY = 24 * 60 * 60 * 1000;
 
 interface Saved {
   revision: number;
@@ -107,10 +109,13 @@ export async function syncDocument(
   });
 }
 
-/** The only place that writes a draft's text. Only the primary draft counts for its chapter and the book. */
+/**
+ * The only place that writes a draft's text. Only the primary draft counts for its chapter and the book. `restored` text
+ * was written before, so it only makes up for what was taken off the day.
+ */
 export async function writeState(
   tx: Tx,
-  args: { userId: string; documentId: string; state: Uint8Array; day: string },
+  args: { userId: string; documentId: string; state: Uint8Array; day: string; restored?: boolean },
 ): Promise<Saved> {
   const { userId, documentId } = args;
   const current = await lockDocument(tx, userId, documentId);
@@ -121,6 +126,9 @@ export async function writeState(
   const wordCount = countWords(plainText);
   const now = new Date();
 
+  const change = wordCount - countWords(current.plainText);
+  // Before the text that is overwritten becomes the newest version.
+  const back = args.restored ? Math.max(change, 0) : await wordsBack(tx, documentId, current.plainText, plainText, change);
   await keepAutoVersion(tx, current, { state, plainText }, now);
 
   const revision = current.revision + 1;
@@ -136,22 +144,86 @@ export async function writeState(
     await tx.update(projects).set({ updatedAt: now }).where(eq(projects.id, projectId));
   }
 
-  const change = wordCount - countWords(current.plainText);
   if (change !== 0) {
-    const wordsAdded = Math.max(change, 0);
-    const wordsRemoved = Math.max(-change, 0);
-    await tx
-      .insert(writingDays)
-      .values({ userId, projectId, day: acceptDay(args.day, now), wordsAdded, wordsRemoved })
-      .onConflictDoUpdate({
-        target: [writingDays.userId, writingDays.day, writingDays.projectId],
-        set: {
-          wordsAdded: sql`${writingDays.wordsAdded} + ${wordsAdded}`,
-          wordsRemoved: sql`${writingDays.wordsRemoved} + ${wordsRemoved}`,
-        },
-      });
+    const on = { userId, projectId, day: acceptDay(args.day, now) };
+    await countDay(tx, on, { added: Math.max(change, 0) - back, removed: Math.max(-change, 0) - back });
   }
   return { revision, wordCount, projectWordCount, savedAt: now.toISOString() };
+}
+
+/**
+ * Changes what was written on a day. `removed` is below zero for text that comes back. More can be removed than was added,
+ * when old text is cut: that debt stands, so that an undo first makes up for it. Writing new words forgives it: 500 words
+ * written after cutting 1,000 old ones count as 500. That is also the limit of this: once forgiven, old text that comes
+ * back makes up for words that were written and deleted today, as the row does not say which were removed.
+ */
+async function countDay(
+  tx: Tx,
+  on: { userId: string; projectId: string; day: string },
+  { added, removed }: { added: number; removed: number },
+): Promise<void> {
+  const { wordsAdded, wordsRemoved } = writingDays;
+  // What comes back in the same save goes first, or words deleted today would come back with it.
+  const left = sql`greatest(${wordsRemoved} + ${removed}, 0)`;
+  await tx
+    .insert(writingDays)
+    .values({ ...on, wordsAdded: added, wordsRemoved: Math.max(removed, 0) })
+    .onConflictDoUpdate({
+      target: [writingDays.userId, writingDays.day, writingDays.projectId],
+      set: {
+        wordsAdded: sql`${wordsAdded} + ${added}`,
+        wordsRemoved: added > 0 ? sql`least(${wordsAdded}, ${left})` : left,
+      },
+    });
+}
+
+/**
+ * How many of the words a save adds are whole paragraphs, or the rest of them, that the newest version still has: an undone
+ * cut, or text that was cut and pasted elsewhere in the draft. They were written before.
+ */
+async function wordsBack(tx: Tx, documentId: string, previous: string, next: string, change: number): Promise<number> {
+  // shortcut: a smaller cut may not be in any version, one from before the newest version is not found, and neither is old
+  // text cut from another chapter, when that cut is saved before the paste. Bringing those back counts as writing. Read
+  // more versions, and those of other chapters, if that is ever noticed.
+  if (change <= WORTH_KEEPING) return 0;
+  const [newest] = await tx
+    .select({ state: documentVersions.state })
+    .from(documentVersions)
+    .where(eq(documentVersions.documentId, documentId))
+    .orderBy(desc(documentVersions.createdAt))
+    .limit(1);
+  if (!newest) return 0;
+  const [had, before, after] = [toPlainText(newest.state), previous, next].map((text) => new Set(text.split("\n")));
+  const came = [...after].filter((line) => had.has(line) && !before.has(line));
+  const gone = [...before].filter((line) => !after.has(line));
+  return Math.min(change, Math.max(0, countWords(came.join("\n")) - countWords(gone.join("\n"))));
+}
+
+/**
+ * Takes drafts that are deleted off today's words, or puts them back, as far as they were made today. What was written in
+ * older ones stays counted. Text a draft started with as a copy or an import was never counted.
+ */
+export async function countDrafts(
+  tx: Tx,
+  { userId, projectId, offset }: { userId: string; projectId: string; offset?: number },
+  which: SQL | undefined,
+  deleted: boolean,
+): Promise<void> {
+  const now = new Date();
+  const day = writerDay(now, offset);
+  const rows = await tx
+    .select({
+      createdAt: documents.createdAt,
+      words: sql<number>`${documents.wordCount} - coalesce((
+        select v.word_count from ${documentVersions} v
+        where v.document_id = ${documents.id} and v.created_at <= ${documents.createdAt} limit 1), 0)`,
+    })
+    .from(documents)
+    .innerJoin(nodes, eq(nodes.id, documents.nodeId))
+    // Without a save, all of its text is what it started with.
+    .where(and(which, gt(documents.revision, 0), gt(documents.createdAt, new Date(now.getTime() - 2 * DAY))));
+  const words = rows.reduce((sum, row) => (writerDay(row.createdAt, offset) === day ? sum + row.words : sum), 0);
+  if (words !== 0) await countDay(tx, { userId, projectId, day }, { added: 0, removed: deleted ? words : -words });
 }
 
 /** Stores the words of a chapter's primary draft and the book's new total, which it returns. The caller holds the book's lock. */
@@ -169,15 +241,15 @@ export async function storeNodeWords(
   return total;
 }
 
-/** Words written on one day, counted like the writing stats: only ever added, so removing text takes nothing away. */
+/** Words written on one day, counted like the writing stats. */
 async function wordsOn(
   tx: Tx,
   { userId, projectId, day }: { userId: string; projectId: string; day: string },
 ): Promise<SyncResponse["today"]> {
   const [today] = await tx
     .select({
-      project: sql<number>`coalesce(sum(${writingDays.wordsAdded}) filter (where ${writingDays.projectId} = ${projectId}), 0)::int`,
-      all: sql<number>`coalesce(sum(${writingDays.wordsAdded}), 0)::int`,
+      project: sql<number>`coalesce(sum(${dayWords}) filter (where ${writingDays.projectId} = ${projectId}), 0)::int`,
+      all: sql<number>`coalesce(sum(${dayWords}), 0)::int`,
     })
     .from(writingDays)
     .where(and(eq(writingDays.userId, userId), eq(writingDays.day, day)));
@@ -187,10 +259,15 @@ async function wordsOn(
 /** Runs before the new text is stored, so `snapshot` copies the text that is about to be overwritten. */
 async function keepAutoVersion(
   tx: Tx,
-  { id: documentId, state, plainText }: typeof documents.$inferSelect,
+  { id: documentId, state, plainText, revision, createdAt }: typeof documents.$inferSelect,
   next: { state: Uint8Array; plainText: string },
   now: Date,
 ) {
+  // The first save into a copy or an import. The version has the draft's own date, by which `countDrafts` knows what it
+  // started with.
+  if (revision === 0 && plainText !== "" && now.getTime() - createdAt.getTime() < DAY) {
+    return snapshot(tx, { documentId, kind: "auto", createdAt });
+  }
   const [newest] = await tx
     .select({ createdAt: documentVersions.createdAt, state: documentVersions.state })
     .from(documentVersions)

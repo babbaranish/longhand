@@ -87,7 +87,7 @@ test("offline writing is kept and sent when the connection is back", async ({ pa
   await expectSaved(page, api, chapter.id, "Online. ");
   await context.setOffline(true);
   await page.keyboard.type("Offline.");
-  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Offline, kept in this browser", { exact: true })).toBeVisible();
   await expect(keptNotice(page)).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: KEPT })).toHaveCount(1);
   expect(await api.text(chapter.id)).toBe("Online. ");
@@ -109,6 +109,30 @@ test("offline writing survives closing the tab before the connection is back", a
   await openBook(again, id);
   await expect(manuscript(again)).toHaveText(SENTENCE);
   await expectSaved(again, api, chapter.id, SENTENCE);
+});
+
+test("a new chapter written on another device is not shown as an empty page offline", async ({ page, context, openBrowser, api, allowed }) => {
+  allowed.push(UNREACHABLE);
+  const { id } = await api.createBook("Opened once");
+  const [chapter] = await api.tree(id);
+  const sync = "**/api/documents/*/sync";
+  // This browser keeps the blank paragraph, and nothing is written here.
+  await openBook(page, id);
+  await expect(savedStatus(page)).toBeVisible();
+  await closeTab(page);
+  const other = await (await openBrowser()).newPage();
+  await openBook(other, id);
+  await expect(manuscript(other)).toBeFocused();
+  await other.keyboard.type(SENTENCE);
+  await expectSaved(other, api, chapter.id, SENTENCE);
+
+  const again = await context.newPage();
+  await again.route(sync, (route) => route.abort());
+  await again.goto(`/projects/${id}`);
+  await expect(again.getByText(/^This chapter isn't stored in this browser/).filter({ visible: true }).first()).toBeVisible();
+  await expect(manuscript(again)).toHaveCount(0);
+  await again.unroute(sync);
+  await expect(manuscript(again)).toHaveText(SENTENCE, { timeout: 40_000 });
 });
 
 test("typing goes on through server errors, and everything arrives after", async ({ page, api, allowed }) => {
