@@ -4,6 +4,8 @@
 
 A private place to write novels. It runs on your own computer, for one writer. Your words stay there, unless you choose to save copies in your own Google Drive.
 
+[![Watch the video: Longhand in a minute and a half](docs/images/video.png)](docs/video/longhand-demo.mp4)
+
 ![The writing view in the light theme: chapters on the left, the page in the middle, and the tools on the right](docs/images/workspace-light.png)
 
 ![The same writing view in the dark theme](docs/images/workspace-dark.png)
