@@ -8,7 +8,7 @@ export const plural = (n: number, word: string) => `${count(n)} ${word}${n === 1
 
 /** A YYYY-MM-DD day in words. Noon keeps it on the same day in every time zone. */
 export const dateLabel = (day: string, options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" }) =>
-  new Date(`${day.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", options);
+  new Date(`${day.slice(0, 10)}T12:00:00`).toLocaleDateString("en-GB", options);
 
 /** Names of the chapters and scenes a goal can be for, in the order of the book. */
 export function chapterNames(nodes: TreeNode[]): Map<string, string> {

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { unzipSync } from "fflate";
 import { docxSource, docxText, download, pdfText } from "./files";
 import { expect, test, type Api } from "./fixtures";
 import { prose } from "./prose";
@@ -235,6 +236,7 @@ test("exports hold the text but nothing of the comments", async ({ page, api }) 
   await page.goto(`/projects/${id}/details`);
   for (const [row, read] of [
     ["Plain text", (path: string) => readFileSync(path, "utf8")], ["Word document", docxText], ["PDF", pdfText],
+    ["E-book", (path: string) => Object.values(unzipSync(new Uint8Array(readFileSync(path)))).map((bytes) => Buffer.from(bytes).toString("utf8")).join("\n")],
   ] as const) {
     const { path } = await download(page, row);
     expect(read(path), row).toContain("old harbour wall");

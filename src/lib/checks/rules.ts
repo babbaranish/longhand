@@ -46,6 +46,7 @@ export const TURNED_OFF = {
     "Gonna", "Gotta", "Wanna", "WillGonna", "KindOf", "YeaToYeah", "YehToYeah", "DoubleNegative", "HaveNegNoAny",
     "SubjectPronoun", "Regionalisms", "WeSeeUs", "MoreBetter",
   ],
+  "Takes “They were good stairs” for a mistake": ["MissingPreposition"],
   "Says one vivid word should replace another": ["Freezing", "Starving", "Excellent", "VeryUnique", "FillerWords", "Hedging"],
   "Business and technical terms": ["ExpandTimeShorthands", "ExpandMemoryShorthands", "ExpandControl", "Really"],
 };

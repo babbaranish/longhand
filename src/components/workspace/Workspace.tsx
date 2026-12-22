@@ -33,6 +33,7 @@ import { createDeparture, type Wait } from "./departure";
 import { watchKeyboard } from "./keyboard";
 import { hasPlace, keepPlace, lineInSight, putLine, type Line } from "./last-place";
 import { Opening } from "./Opening";
+import { ReadAloudBar } from "./ReadAloudBar";
 import { ChapterText, DraftGate, EmptyBook, Neighbours, PartChapters, Waiting, type TextActions } from "./Page";
 import { DrawerNotice, SaveNotice, SaveState, SaveTrouble, Saving } from "./SaveState";
 import { OUTLINE_KEYS, readLayout, recall, remember, shortcutFor, type Layout, type Panel } from "./state";
@@ -40,7 +41,7 @@ import { TitleField } from "./TitleField";
 import {
   CompareView, EntryView, loadPanels, needsPadding, OutlineView, Safe, toolButtonId, toolLabel, ToolContent, ToolPanel, type ToolProps,
 } from "./ToolPanel";
-import { BottomBar, FocusBar, MoreTools, TopBar, type Place as BarPlace } from "./TopBar";
+import { BottomBar, FocusBar, LiveSprint, MoreTools, TopBar, type Place as BarPlace } from "./TopBar";
 import { TreeQueue, type Change } from "./tree-queue";
 import { insideOf, moveNode, neighbourOf, newChapterPlace, placeNode, putBack, removeNode, startNode } from "./tree-updates";
 import { createAddressBar, readAddress, TEXT, type Address, type WorkspaceView } from "./view";
@@ -172,6 +173,7 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   const [layout, setLayout] = useState(() => readLayout(recall(LAYOUT)));
   const [sheet, setSheet] = useState<Drawer | null>(null);
   const [focusAsked, setFocusMode] = useState(false);
+  const [reading, setReading] = useState(false);
   const focusMode = focusAsked && inText;
   /** The character or note being edited. Any other one is open for reading. */
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -295,6 +297,13 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
   }, [covered]);
 
   const viewKey = inText ? "text" : view.type;
+  // Reading stops with the chapter, the draft or the view it was started in.
+  const readPlace = `${documentId}|${viewKey}`;
+  const [readPlaceSeen, setReadPlaceSeen] = useState(readPlace);
+  if (readPlaceSeen !== readPlace) {
+    setReadPlaceSeen(readPlace);
+    setReading(false);
+  }
   const lastView = useRef(viewKey);
   /** Where the focus goes with the text: to this element, if it is there, or to the text itself. */
   const returnTo = useRef<string | null>(null);
@@ -841,6 +850,12 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
     onRestoring, onRestored,
   };
   const saving = { documentId, queue, typing: typingTitle };
+  const sprint = (
+    <LiveSprint
+      projectId={project.id} documentId={documentId} storedProjectWords={bookWords}
+      storedWords={isPrimary ? textNode!.wordCount : null} onOpen={() => openTool("goals")}
+    />
+  );
   const drawerNotice = <Saving {...saving}>{(info) => <DrawerNotice info={info} />}</Saving>;
   const barPlace: BarPlace | null = sheet === "chapters" || sheet === "more" ? sheet
     : sheet === "characters" || sheet === "notes" ? sheet
@@ -867,20 +882,26 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
         Skip to the text
       </a>
       {focusMode ? (
-        <FocusBar status={<Saving {...saving}>{(info) => <SaveTrouble info={info} />}</Saving>} onLeave={leaveFocusMode} />
+        <FocusBar
+          status={<><Saving {...saving}>{(info) => <SaveTrouble info={info} />}</Saving>{sprint}</>}
+          onLeave={leaveFocusMode}
+        />
       ) : (
         <TopBar
           projectId={project.id} title={project.title}
           status={(
-            <Saving {...saving}>
-              {(info) => (
-                <SaveState info={info} documentId={documentId} storedProjectWords={bookWords} storedWords={isPrimary ? textNode!.wordCount : null} />
-              )}
-            </Saving>
+            <>
+              <Saving {...saving}>
+                {(info) => (
+                  <SaveState info={info} documentId={documentId} storedProjectWords={bookWords} storedWords={isPrimary ? textNode!.wordCount : null} />
+                )}
+              </Saving>
+              {sprint}
+            </>
           )}
           chaptersShown={wide ? chaptersShown : sheet === "chapters"} tool={tool} outlineShown={view.type === "outline"}
-          shortcuts={prefs.shortcuts} onChapters={toggleChapters} onTool={toggleTool} onFocusMode={enterFocusMode}
-          onDetails={() => openDetails()}
+          shortcuts={prefs.shortcuts} reading={reading} onChapters={toggleChapters} onTool={toggleTool} onFocusMode={enterFocusMode}
+          onDetails={() => openDetails()} onReadAloud={() => setReading((on) => !on)}
         />
       )}
       <Saving {...saving}>{(info) => <SaveNotice info={info} />}</Saving>
@@ -1020,6 +1041,7 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
         <CheckCard editor={editor} preferences={prefs} onPreferences={onPreferences} onAllChecks={() => openTool("checks")} />
       )}
 
+      {editor && inText && reading && <ReadAloudBar editor={editor} onClose={() => setReading(false)} />}
       {!wide && !focusMode && !sheetBelow && <BottomBar current={barPlace} onGo={goToPlace} />}
       {!wide && (
         <>
@@ -1027,7 +1049,10 @@ function Desk({ project: sentProject, tree: sentTree, preferences: sentPreferenc
             {sheet === "chapters" && <>{drawerNotice}{chapters}</>}
           </Sheet>
           <Sheet open={sheet === "more"} onClose={() => closeSheet((open) => open === "more")} side="right" title="More">
-            {sheet === "more" && <>{drawerNotice}<MoreTools onTool={toggleTool} onFocusMode={enterFocusMode} onDetails={() => { setSheet(null); openDetails(); }} /></>}
+            {sheet === "more" && <>{drawerNotice}<MoreTools
+              onTool={toggleTool} onFocusMode={enterFocusMode} onDetails={() => { setSheet(null); openDetails(); }}
+              onReadAloud={() => { setSheet(null); setReading(true); }}
+            /></>}
           </Sheet>
           <Sheet
             open={panel !== null && !sheetBelow} side="right"

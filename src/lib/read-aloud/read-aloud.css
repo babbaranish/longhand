@@ -1,0 +1,6 @@
+/* A blue tint, so it is not confused with search matches (yellow) or comments (violet). */
+.reading-aloud {
+  background: light-dark(#cde4f3, #243f52);
+  border-radius: 2px;
+  box-decoration-break: clone;
+}

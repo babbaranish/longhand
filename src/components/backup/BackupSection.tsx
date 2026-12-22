@@ -2,14 +2,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage } from "@/components/settings/actions";
 import { Section } from "@/components/settings/PageFrame";
+import type { SavePreferences } from "@/components/settings/usePreferences";
 import { Button, Dialog } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import type { AutoBackupHours, DriveFile, DriveStatus, Project, Transfer } from "@/lib/types";
+import type { AutoBackupHours, DriveFile, DriveStatus, Preferences, Project, Transfer } from "@/lib/types";
 import { AutoBackupSelect, ConnectDriveDialog, openSetup, type Setup, type SetupMode } from "./ConnectDriveDialog";
 import {
   download, downloadIsOld, fileOf, getDrive, isConnected, lastDownload, nextBackupText, openDriveFile, readableDate,
   readableSize, rememberDownload, sendWaiting, setAutoBackup, type DriveCheck,
 } from "./drive";
+import { FolderBackup } from "./FolderBackup";
 import { ImportDialog } from "./ImportDialog";
 import { SharingNote } from "./SharingNote";
 import { TransferRow } from "./TransferRow";
@@ -28,7 +30,7 @@ const troubleOf = (caught: unknown, fallback: string): Trouble => ({
   script: caught instanceof ApiError && caught.code === "conflict",
 });
 
-export function BackupSection() {
+export function BackupSection({ prefs, save }: { prefs: Preferences; save: SavePreferences }) {
   // A new key for every opening, so that the dialog starts with the file it was opened for.
   const [importing, setImporting] = useState<{ key: number; open: boolean; initial?: Initial }>({ key: 0, open: false });
   const [added, setAdded] = useState<string | null>(null);
@@ -46,6 +48,7 @@ export function BackupSection() {
           {added}
         </p>
       )}
+      <FolderBackup prefs={prefs} save={save} />
       <GoogleDrive onImport={openImport} />
       <ImportDialog
         key={importing.key}

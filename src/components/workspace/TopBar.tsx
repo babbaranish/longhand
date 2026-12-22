@@ -1,12 +1,14 @@
 "use client";
 
-import { BookOpen, Ellipsis, Focus, Keyboard, Library, ListTree, Menu as MenuIcon, PanelLeft, Search, StickyNote, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, Ellipsis, Focus, Keyboard, Library, ListTree, Menu as MenuIcon, PanelLeft, Search, StickyNote, Users, Volume2, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PointerEvent, ReactNode, SyntheticEvent } from "react";
 import { Keys } from "@/components/settings/Keys";
+import { SprintStatus } from "@/components/goals/SprintStatus";
 import { Button, IconButton, Menu } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
+import { useLiveStats } from "@/lib/manuscript/live-stats";
 import type { ShortcutAction, ToolPanel as Tool } from "@/lib/types";
 import { OUTLINE_KEYS } from "./state";
 import { toolButtonId, TOOLS } from "./ToolPanel";
@@ -39,7 +41,7 @@ const onPointerOut = (event: PointerEvent) => {
  * a menu. On a phone they are in the bar at the bottom, see BottomBar, and the save status has a row of its own.
  */
 export function TopBar({
-  projectId, title, status, chaptersShown, tool, outlineShown, shortcuts, onChapters, onTool, onFocusMode, onDetails,
+  projectId, title, status, chaptersShown, tool, outlineShown, shortcuts, reading, onChapters, onTool, onFocusMode, onDetails, onReadAloud,
 }: {
   projectId: string;
   title: string;
@@ -49,10 +51,12 @@ export function TopBar({
   outlineShown: boolean;
   /** For the tooltips. */
   shortcuts?: Record<ShortcutAction, string>;
+  reading: boolean;
   onChapters(): void;
   onTool(tool: Tool): void;
   onFocusMode(): void;
   onDetails(): void;
+  onReadAloud(): void;
 }) {
   const router = useRouter();
   const isOpen = (id: Tool) => (id === "outline" ? outlineShown : tool === id);
@@ -92,6 +96,9 @@ export function TopBar({
           <IconButton label="Focus mode" keys={keysOf("focusMode")} className={named} onClick={onFocusMode}>
             <Focus {...icon} /><Name>Focus</Name>
           </IconButton>
+          <IconButton label="Read aloud" active={reading} onClick={onReadAloud}>
+            <Volume2 {...icon} />
+          </IconButton>
           <Link href={`/projects/${projectId}/details`} title="Book details" className={cx(link, named)}>
             <BookOpen {...icon} /><Name>Details</Name>
             <span className="sr-only">Book details</span>
@@ -109,6 +116,7 @@ export function TopBar({
             items={[
               ...TOOLS.map(({ id, label, icon: Icon }) => ({ label, icon: Icon, onSelect: () => onTool(id) })),
               { label: "Focus mode", icon: Focus, onSelect: onFocusMode },
+              { label: "Read aloud", icon: Volume2, onSelect: onReadAloud },
               { label: "Book details", icon: BookOpen, onSelect: onDetails },
               { label: "Keyboard shortcuts", icon: Keyboard, onSelect: () => router.push(SHORTCUTS) },
             ]}
@@ -120,6 +128,20 @@ export function TopBar({
       </div>
     </header>
   );
+}
+
+/** The sprint's words are the book's, live. Its own component, so the words redraw only the sprint and not the bar. */
+export function LiveSprint({ projectId, documentId, storedProjectWords, storedWords, onOpen }: {
+  projectId: string;
+  documentId: string | null;
+  /** The book's count as the server last gave it, and the part of it that is the open draft's, as in SaveState. */
+  storedProjectWords: number;
+  storedWords: number | null;
+  onOpen(): void;
+}) {
+  const stats = useLiveStats(documentId);
+  const words = storedProjectWords + (stats && storedWords !== null ? stats.words - storedWords : 0);
+  return <SprintStatus projectId={projectId} projectWords={words} onOpen={onOpen} />;
 }
 
 /** All that is left of the bar in focus mode. It keeps the bar's height, so the text stays where it was. */
@@ -163,7 +185,9 @@ export function BottomBar({ current, onGo }: { current: Place | null; onGo(place
 }
 
 /** What the bottom bar has no room for. */
-export function MoreTools({ onTool, onFocusMode, onDetails }: { onTool(tool: Tool): void; onFocusMode(): void; onDetails(): void }) {
+export function MoreTools({ onTool, onFocusMode, onDetails, onReadAloud }: {
+  onTool(tool: Tool): void; onFocusMode(): void; onDetails(): void; onReadAloud(): void;
+}) {
   const others = TOOLS.filter(({ id }) => !PLACES.some((place) => place.id === id));
   const row = (label: string, Icon: LucideIcon, onClick: () => void) => (
     <li key={label}>
@@ -177,6 +201,7 @@ export function MoreTools({ onTool, onFocusMode, onDetails }: { onTool(tool: Too
     <ul className="-mx-2 flex flex-col">
       {others.map(({ id, label, icon: Icon }) => row(label, Icon, () => onTool(id)))}
       {row("Focus mode", Focus, onFocusMode)}
+      {row("Read aloud", Volume2, onReadAloud)}
       {row("Book details", BookOpen, onDetails)}
     </ul>
   );

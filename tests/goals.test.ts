@@ -101,7 +101,7 @@ describe("goal words", () => {
 
   it("says the state and the pace", () => {
     const book = goal({ kind: "book", targetWords: 50_000, dueOn: "2026-12-29" });
-    expect(stateText(book, "active", false)).toBe("In progress, due Dec 29, 2026");
+    expect(stateText(book, "active", false)).toBe("In progress, due 29 Dec 2026");
     expect(stateText(goal({ kind: "daily" }), "active", true)).toBe("Done for today");
     expect(paceText(book, "active", goalProgress(book, context), today)).toBe("About 1,000 words a day to finish in time.");
     expect(paceText(book, "paused", goalProgress(book, context), today)).toBeNull();

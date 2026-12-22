@@ -4,11 +4,12 @@ import { Button } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import type { ApiErrorBody, ExportFormat } from "@/lib/types";
 
-const LABEL: Record<ExportFormat, string> = { docx: "Word document", pdf: "PDF", txt: "plain text file" };
+const LABEL: Record<ExportFormat, string> = { docx: "Word document", pdf: "PDF", epub: "e-book", txt: "plain text file" };
 
 const ROWS: { format: ExportFormat; label: string; note: string }[] = [
   { format: "docx", label: "Word document (.docx)", note: "For editors, agents and anyone who works in Word." },
   { format: "pdf", label: "PDF, 6 by 9 inches", note: "Print size. A PDF can take up to a minute to build." },
+  { format: "epub", label: "E-book (.epub)", note: "For Kindle, Apple Books and other readers." },
   { format: "txt", label: "Plain text (.txt)", note: "Words only, with no formatting, for pasting into other tools." },
 ];
 

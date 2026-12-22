@@ -269,7 +269,7 @@ function Row({ draft, open, renaming, items, onOpen, onRenamed }: {
 function Edited({ at }: { at: string }) {
   const [now] = useState(() => Date.now());
   return (
-    <time dateTime={at} title={new Date(at).toLocaleString("en", { dateStyle: "long", timeStyle: "short" })}>
+    <time dateTime={at} title={new Date(at).toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" })}>
       {`Edited ${ago(at, now)}`}
     </time>
   );

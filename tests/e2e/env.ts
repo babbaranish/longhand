@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +20,10 @@ export const SETUP_CODE = "browser-tests-setup-code";
 export const DATABASE_URL = `postgresql://longhand_app:test@127.0.0.1:${DATABASE_PORT}/longhand_test`;
 /** Images the app stores, and the test account's passkey, so that a second run can sign in again. */
 export const WORK_DIR = join(tmpdir(), SLOT ? `longhand-e2e-${SLOT}` : "longhand-e2e");
+/** Stands in for the backup folder on the writer's computer. */
+export const BACKUP_DIR = join(WORK_DIR, "backups");
+mkdirSync(BACKUP_DIR, { recursive: true });
+process.env.E2E_BACKUP_DIR = BACKUP_DIR;
 export const RESULTS_DIR = SLOT ? `test-results/${SLOT}` : "test-results";
 export const SCREENS_DIR = `${RESULTS_DIR}/screens`;
 
@@ -29,5 +34,6 @@ export const serverEnv = {
   AUTH_SECRET: "only-for-browser-tests-".repeat(2),
   SETUP_CODE,
   DATA_DIR: join(WORK_DIR, "data"),
+  BACKUP_DIR,
   NEXT_TELEMETRY_DISABLED: "1",
 };

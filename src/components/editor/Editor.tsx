@@ -17,6 +17,7 @@ import type { EditorFont, Preferences } from "@/lib/types";
 import { CaretScroll } from "./caret-scroll";
 import { CommentButton } from "./CommentButton";
 import { ImageDescription } from "./ImageDescription";
+import { setTypewriterScroll, TypewriterScroll } from "./typewriter-scroll";
 import "./editor.css";
 
 const FONTS: Record<EditorFont, string> = {
@@ -73,6 +74,7 @@ export function Editor({
       SearchHighlight,
       CommentTools,
       CaretScroll,
+      TypewriterScroll,
       ...(extraExtensions ?? []),
     ],
     [doc, extraExtensions],
@@ -143,6 +145,10 @@ export function Editor({
     if (editor && editor.isEditable !== canEdit) editor.setEditable(canEdit);
   }, [editor, canEdit]);
 
+  useEffect(() => {
+    if (editor) setTypewriterScroll(editor, preferences.typewriterScroll);
+  }, [editor, preferences.typewriterScroll]);
+
   const image = useEditorState({
     editor,
     selector: ({ editor: current }) => {
@@ -158,6 +164,8 @@ export function Editor({
     "--editor-size": `${preferences.fontSize}px`,
     "--editor-line": preferences.lineHeight,
     "--editor-width": `${preferences.pageWidth}ch`,
+    // The text already leaves 50vh under the last line. With typewriter scrolling that is 55vh, so the last line can reach the middle.
+    ...(preferences.typewriterScroll && { paddingBottom: "5vh" }),
   } as CSSProperties;
 
   return (

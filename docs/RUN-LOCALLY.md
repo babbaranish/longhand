@@ -143,7 +143,7 @@ You now have two files in the Longhand folder:
 
 Move both to another disk and put the date in their names. Nothing does this for you, so choose a fixed day for it.
 
-Settings also has **Download everything**, and can save copies in [your Google Drive](GOOGLE-DRIVE.md). Those bring back your books, but not your account and settings. Use the commands above before an update.
+Settings also has **Download everything**, can save copies in a [folder on this computer](#copies-in-a-folder), and can save copies in [your Google Drive](GOOGLE-DRIVE.md). Those bring back your books, but not your account and settings. Use the commands above before an update.
 
 ### Restore with Docker
 
@@ -188,6 +188,23 @@ docker compose exec db dropdb -U owner longhand_before
 ```
 
 Sign in at the same address as before. If you cannot use that address any more, sign in with a recovery code and add a new passkey.
+
+### Copies in a folder
+
+In Settings, under Backup and **Automatic copies on this computer**, Longhand can save a copy of all your books to a folder on this computer: every 6 hours, every 12 hours, every day or every week. This is off until you choose how often. An automatic copy is skipped when nothing has changed. **Save a copy now** saves one at once. Each copy is the same file as **Download everything**, named like `Longhand 2026-12-22 09-30.longhand`. With Docker, the time in the name is UTC. Only the newest 14 are kept.
+
+This is not the encrypted daily backup on a Mac, below. The copies are not encrypted either, and a copy on the same computer does not help if the computer is lost.
+
+- **Where:** the folder `Longhand backups` in your home folder, unless you chose another. To choose another, put a line like this in the `.env` file next to `compose.yml`, then run `docker compose up -d` again:
+
+  ```
+  LONGHAND_BACKUP_DIR=/Volumes/My disk/Longhand
+  ```
+
+- **macOS:** if the folder is in Documents, on Desktop or on an external disk, macOS may ask Docker or Terminal for permission to use it. Allow it. If you said no, allow it later in System Settings under Privacy & Security.
+- **Linux:** create the folder yourself before you choose it, and make it writable for your user. Docker may otherwise create it as root, and the copies cannot be saved there.
+- **Problems:** if the last try failed, Settings says so under the button. Check that the folder still exists and can be written to, then press **Save a copy now**.
+- **Restore:** in Settings, Backup, press **Restore from a file** and choose one of the copies. You see what is in it first, and nothing you have now is erased.
 
 ## Way 2: without Docker, on a Mac
 

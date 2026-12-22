@@ -75,7 +75,7 @@ function SavedAt({ at }: { at: string }) {
   // The server's clock and time zone are not the writer's, so there is nothing to show until the page is live.
   const now = useSyncExternalStore(everyTick, () => Math.floor(Date.now() / TICK) * TICK, () => null);
   if (now === null) return null;
-  const full = new Date(at).toLocaleString("en", { dateStyle: "long", timeStyle: "short" });
+  const full = new Date(at).toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" });
   return (
     <time dateTime={at} title={full}>
       <span aria-hidden="true">{ago(at, now)}</span>
@@ -89,5 +89,5 @@ export function ago(at: string, now: number): string {
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} hr ago`;
-  return new Date(at).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" });
+  return new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }

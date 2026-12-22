@@ -76,7 +76,7 @@ when the folder is open to anyone with the link. To close it, open **Share** in 
 ## What is saved
 
 - **Back up everything** saves all books with their drafts, versions, notes, goals and pictures in one `.longhand` file.
-- On a book's details page you can back up that book, or save it as Word, PDF or text.
+- On a book's details page you can back up that book, or save it as Word, PDF, e-book or text.
 
 Every copy is a new file with the date in its name. Longhand never removes old ones, so delete those you no longer need
 in Google Drive.

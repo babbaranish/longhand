@@ -9,7 +9,7 @@ import { choiceRow, looseText, Problem, StepButtons, StepTitle } from "./import-
 type Book = ImportPreview["books"][number];
 type Existing = NonNullable<Book["existing"]>;
 
-const day = (at: string) => new Date(at).toLocaleDateString("en", { dateStyle: "medium" });
+const day = (at: string) => new Date(at).toLocaleDateString("en-GB", { dateStyle: "medium" });
 const size = (book: { words: number; chapters?: number }) =>
   [counted(book.words, "word"), book.chapters !== undefined && counted(book.chapters, "chapter")].filter(Boolean).join(", ");
 const now = (existing: Existing) => `${size(existing)}, changed ${day(existing.updatedAt)}`;

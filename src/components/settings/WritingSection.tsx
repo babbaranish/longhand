@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Field, Select } from "@/components/ui";
+import { Field, Select, Switch } from "@/components/ui";
 import { EDITOR_FONTS, type EditorFont, type Preferences } from "@/lib/types";
 import { Section } from "./PageFrame";
 import type { SavePreferences } from "./usePreferences";
@@ -89,6 +89,17 @@ export function WritingSection({
       >
         {SAMPLE}
       </p>
+      <div className="grid gap-1">
+        <Switch
+          label="Typewriter scrolling"
+          checked={prefs.typewriterScroll}
+          onChange={(typewriterScroll) => void save({ typewriterScroll })}
+          aria-describedby="typewriter-hint"
+        />
+        <p id="typewriter-hint" className="text-sm text-ink-soft">
+          Keeps the line you are writing in the middle of the screen.
+        </p>
+      </div>
     </Section>
   );
 }

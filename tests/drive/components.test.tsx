@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
-import type { DriveStatus, Transfer } from "@/lib/types";
+import { DEFAULT_PREFERENCES, type DriveStatus, type Transfer } from "@/lib/types";
 
 vi.mock("@/components/backup/ImportDialog", () => ({ ImportDialog: () => null }));
 
@@ -75,7 +75,7 @@ describe("what a copy says about itself", () => {
 });
 
 it("works without Google Drive", () => {
-  const html = renderToStaticMarkup(<ToastProvider><BackupSection /></ToastProvider>);
+  const html = renderToStaticMarkup(<ToastProvider><BackupSection prefs={DEFAULT_PREFERENCES} save={async () => true} /></ToastProvider>);
   expect(html).toContain("Download everything");
   expect(html).toContain("Restore from a file");
   const button = renderToStaticMarkup(<ToastProvider><DriveButton projectId="p" title="Road" /></ToastProvider>);

@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
+import { unzipSync } from "fflate";
 import type { Draft, Project } from "@/lib/types";
 import { docxText, download, pdfText } from "./files";
 import { SCREENS_DIR } from "./env";
 import { expect, test } from "./fixtures";
 import { savedStatus, UNREACHABLE } from "./workspace";
+/** Every file inside an EPUB (a zip), as text. */
+const epubText = (path: string) => Object.values(unzipSync(new Uint8Array(readFileSync(path)))).map((bytes) => Buffer.from(bytes).toString("utf8")).join("\n");
 
 test("book details save by themselves and are kept", async ({ page, api }) => {
   const { id } = await api.createBook("Draft Title");
@@ -48,7 +51,7 @@ test("an author that failed to save once is not lost when the copyright is edite
   await expect(page.getByLabel("Copyright")).toHaveValue("Copyright 2026 Ines Duarte");
 });
 
-test("TXT, Word and PDF downloads are named after the book and hold its text", async ({ page, api }) => {
+test("TXT, Word, PDF and e-book downloads are named after the book and hold its text", async ({ page, api }) => {
   test.setTimeout(120_000);
   const { id } = await api.createBook("Été: The \"Salt\" Road", { frontMatter: { author: "Test Writer" } });
   const [first] = await api.tree(id);
@@ -64,6 +67,7 @@ test("TXT, Word and PDF downloads are named after the book and hold its text", a
     ["Plain text", "txt", (path: string) => readFileSync(path, "utf8")],
     ["Word document", "docx", docxText],
     ["PDF", "pdf", pdfText],
+    ["E-book", "epub", epubText],
   ] as const) {
     const file = await download(page, row);
     // A colon and quotation marks cannot be in a file name.

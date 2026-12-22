@@ -1,6 +1,7 @@
 // As a namespace, so that the browser gets only the parts that are used.
 import * as z from "zod";
 import {
+  AUTO_BACKUP_HOURS,
   CLOTHS, EDITOR_FONTS, ENTRY_KINDS, GOAL_KINDS, NODE_KINDS, NODE_STATUSES, PROJECT_STATUSES, PROJECT_TYPES, SECTIONS,
   SHORTCUT_ACTIONS, THEMES, TOOLBAR_ITEMS, TOOL_PANELS,
 } from "./types";
@@ -170,5 +171,7 @@ export const preferencesUpdate = z
     dictionary: z.array(line(100).min(1)).max(10_000),
     ignoredRules: z.array(line(100).min(1)).max(1_000),
     underlineChecks: z.boolean(),
+    typewriterScroll: z.boolean(),
+    folderBackupHours: z.union([z.literal(0), z.literal(AUTO_BACKUP_HOURS)]),
   })
   .partial();

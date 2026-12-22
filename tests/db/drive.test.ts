@@ -250,7 +250,7 @@ describe.skipIf(!url)("Google Drive", () => {
 
   it("exports a book, and no book of someone else", async () => {
     await connect();
-    for (const format of ["txt", "docx", "pdf"] as const) {
+    for (const format of ["txt", "docx", "pdf", "epub"] as const) {
       const { id } = await startTransfer(owner, { kind: "export", projectId: bookId, format, time });
       expect(await ended(id)).toMatchObject({ status: "done", fileName: `The Salt Road ${time}.${format}`, projectId: bookId });
     }

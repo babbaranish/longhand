@@ -40,6 +40,7 @@ describe("what it finds", () => {
 
 describe("what it leaves alone", () => {
   it.each([
+    ["a plain sentence with were", "They were good stairs."],
     ["British and American spelling", "The colour of the gray harbour. He realised the color was grey."],
     ["fragments", "Rain again. Nothing. Not a sound, either. Low, and long."],
     ["dropped letters in speech", "“Nothin’ doin’,” he said. “Ol’ Pete was blamin’ me, an’ I told ’em so.”"],

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { GoalDialog } from "@/components/goals/GoalDialog";
 import { GoalItem, type GoalView } from "@/components/goals/GoalItem";
 import { History } from "@/components/goals/History";
+import { SprintCard } from "@/components/goals/SprintCard";
 import { TodayGoal } from "@/components/goals/TodayGoal";
 import { chapterNames, count, goalName, plural } from "@/components/goals/goal-text";
 import { notSaved, useGoals, type GoalPatch } from "@/components/goals/use-goals";
@@ -30,6 +31,14 @@ function withToday(stats: WritingStats, today: string, live: number | undefined)
   const stored = storedToday(stats, today);
   const change = (live ?? stored) - stored;
   return { today: stored + change, week: stats.week + change, month: stats.month + change };
+}
+
+/** The book's words as the top bar counts them. Apart from the panel, because this redraws on every key. */
+function LiveSprint({ projectId, nodes, documentId }: { projectId: string; nodes: TreeNode[]; documentId: string | null }) {
+  const stats = useLiveStats(documentId);
+  const openNode = documentId === null ? undefined : nodes.find((node) => node.documentId === documentId);
+  const stored = nodes.reduce((sum, node) => sum + node.wordCount, 0);
+  return <SprintCard projectId={projectId} projectWords={stored + (stats && openNode ? stats.words - openNode.wordCount : 0)} />;
 }
 
 export function GoalsPanel({
@@ -214,6 +223,7 @@ export function GoalsPanel({
         onSet={() => openDialog(null, "daily")} onResume={() => everyBook && act(everyBook, { paused: false })}
         onChange={act} onEdit={onEdit}
       />
+      <LiveSprint projectId={projectId} nodes={nodes} documentId={documentId} />
 
       <section aria-labelledby="goals-list" className="flex flex-col gap-1 border-t border-line pt-5">
         <div className="flex items-center justify-between gap-2">

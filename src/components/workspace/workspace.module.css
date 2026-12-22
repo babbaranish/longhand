@@ -76,6 +76,17 @@
 /* The keyboard leaves only a few lines, so they all go to the text. What went wrong still has its own line. */
 @media (height < 25rem) { .desk[data-keyboard]:has(:global(.manuscript):focus-within) > header { display: none; } }
 
+/*
+ * The read aloud bar is two rows high on a phone, above the bottom bar or the keyboard, so the toolbar that sits there
+ * moves up past it. Its second row holds the voice and the close button.
+ */
+@media (width < 48rem) {
+  .readAloud { block-size: 6.5rem; overflow: hidden; align-content: center; }
+  .voice { flex-basis: calc(100% - 3rem); }
+  .desk:has(.readAloud):not([data-keyboard]) :global(.editor-toolbar) { inset-block-end: calc(3.25rem + env(safe-area-inset-bottom) + 6.5rem); }
+  .desk[data-keyboard]:has(.readAloud) :global(.editor-toolbar) { inset-block-end: calc(var(--keyboard, 0px) + 6.5rem); }
+}
+
 /* Too narrow for one row: how it is saved goes below the book's title. */
 @media (width < 40rem) {
   .barItems { flex-wrap: wrap; }
@@ -111,8 +122,9 @@
   .desk :global(.manuscript) { padding: 2rem 0 0; }
   .desk :global(:is(.comment-button, .editor-popover, .image-uploading, .ProseMirror-gapcursor)),
   .desk :global(.is-editor-empty)::before { display: none; }
-  /* Comments, checks, search matches and what is selected. */
-  .desk :global(.manuscript :is(.comment, .check, .check-active, .bg-mark, .bg-mark-active, .search-active, .selection, .ProseMirror-selectednode)) {
+  .desk .readAloud { display: none; }
+  /* Comments, checks, search matches, what is read aloud and what is selected. */
+  .desk :global(.manuscript :is(.comment, .check, .check-active, .bg-mark, .bg-mark-active, .search-active, .reading-aloud, .selection, .ProseMirror-selectednode)) {
     border: 0;
     outline: 0;
     background: none;

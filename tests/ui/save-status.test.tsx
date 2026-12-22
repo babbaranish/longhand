@@ -46,5 +46,5 @@ it("says how long ago in few words", () => {
   expect([-1, 0, 0.9, 1, 59, 60, 1_439].map(after)).toEqual([
     "just now", "just now", "just now", "1 min ago", "59 min ago", "1 hr ago", "23 hr ago",
   ]);
-  expect(after(3 * 1_440)).toMatch(/^Jun \d+, 2026$/);
+  expect(after(3 * 1_440)).toMatch(/^\d+ Jun 2026$/);
 });

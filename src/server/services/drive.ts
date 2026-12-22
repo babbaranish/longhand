@@ -20,10 +20,8 @@ import { canOpen, describeFile, download, makeFolder, nameOf, removeOldFiles, wa
 import { buildScript } from "@/server/drive/script";
 import { lockSecret, newSecret, unlockSecret } from "@/server/drive/secret";
 import { AppError, notFound } from "@/server/errors";
-import { toDocx } from "@/server/export/docx";
+import { EXPORT_FILES } from "@/server/export/files";
 import { loadBook } from "@/server/export/model";
-import { toPdf } from "@/server/export/pdf";
-import { toTxt } from "@/server/export/txt";
 import { buildBackup } from "@/server/portable/write";
 import { startImportFromFile } from "./imports";
 import { getProject } from "./projects";
@@ -222,12 +220,7 @@ export const transferCreate = request
 
 type Row = typeof transfers.$inferSelect;
 
-const MIME: Record<ExportFormat | "longhand", string> = {
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  pdf: "application/pdf",
-  txt: "text/plain",
-  longhand: "application/zip",
-};
+const mimeOf = (format: ExportFormat | "longhand") => (format === "longhand" ? "application/zip" : EXPORT_FILES[format].mime.split(";")[0]);
 
 /** One at a time for each writer. Shared on globalThis because Next may load this file once for every route. */
 const shared = globalThis as unknown as { longhandTransfers?: Map<string, string> };
@@ -409,9 +402,9 @@ async function build(row: Row, path: string) {
     return;
   }
   if (!row.projectId) throw notFound("This book");
-  const contents = await loadBook(row.userId, row.projectId);
   const format = formatOf(row.fileName);
-  const made = format === "docx" ? await toDocx(contents) : format === "pdf" ? await toPdf(contents) : toTxt(contents);
+  if (format === "longhand") throw new Error("not an export");
+  const made = await EXPORT_FILES[format].make(await loadBook(row.userId, row.projectId));
   // Renamed when whole: after a crash, half a file must not be sent as if it were all of it.
   await writeFile(`${path}.part`, made, { mode: 0o600 });
   await rename(`${path}.part`, path);
@@ -422,7 +415,7 @@ async function uploadChecked(access: DriveAccess, row: Row, file: { path: string
   const onProgress = async (bytesDone: number) => void (await store(row.id, { bytesDone }));
   const once = async () => {
     const url = await withRetries(() =>
-      startUpload(access, { name: row.fileName, mimeType: MIME[formatOf(row.fileName)], size: file.size }),
+      startUpload(access, { name: row.fileName, mimeType: mimeOf(formatOf(row.fileName)), size: file.size }),
     );
     return upload(url, file, onProgress);
   };
@@ -544,7 +537,7 @@ const stateFor = async (userId: string, { kind, projectId }: Pick<Row, "kind" | 
  * change, so this also sees changes without a new date, such as an import, which keeps the dates of its file.
  * Opening a book changes only last_opened_at, and that is no reason for a backup.
  */
-async function libraryState(userId: string): Promise<string> {
+export async function libraryState(userId: string): Promise<string> {
   const rows = (table: PgTable) => sql`count(*) || ' ' || coalesce(sum(${table}.xmin::text::bigint), 0)`;
   const ofBooks = sql`join ${projects} on ${projects.id} = ${nodes.projectId} where ${projects.userId} = ${userId}`;
   const parts = [

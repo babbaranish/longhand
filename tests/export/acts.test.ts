@@ -3,9 +3,11 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
+import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import type { NodeKind, Project, Section, TreeNode } from "@/lib/types";
 import { toDocx } from "@/server/export/docx";
+import { toEpub } from "@/server/export/epub";
 import { bookHtml, bookSections } from "@/server/export/html";
 import { buildBook } from "@/server/export/model";
 import { toPdf } from "@/server/export/pdf";
@@ -85,6 +87,13 @@ describe("a book with acts, parts, scenes and plot points", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("is complete in EPUB, in spine order", async () => {
+    const files = unzipSync(await toEpub(book));
+    const pages = Object.keys(files).filter((name) => /^OEBPS\/p\d+\.xhtml$/.test(name)).sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
+    const xhtml = pages.map((name) => new TextDecoder().decode(files[name])).join("\n");
+    expectInOrder(xhtml.replace(/<[^>]+>/g, " "));
   });
 
   it.skipIf(!existsSync("/Applications/Google Chrome.app"))("makes a PDF", { timeout: 90_000 }, async () => {

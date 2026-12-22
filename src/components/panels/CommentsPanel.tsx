@@ -133,7 +133,7 @@ const Quote = ({ text }: { text: string }) => (
 );
 
 const when = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
 function Row({ editor, comment, active, editable, onDelete, passFocus, say }: {
   editor: TiptapEditor;

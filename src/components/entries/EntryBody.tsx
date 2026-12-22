@@ -23,7 +23,7 @@ const ONE_LINE: TextKey[] = ["age", "role"];
 
 export const fieldId = (key: FieldKey) => `entry-${key}`;
 export const entryName = ({ title, kind }: Entry) => title.trim() || `Untitled ${kind}`;
-export const entryTime = (at: string) => new Date(at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+export const entryTime = (at: string) => new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 const label = "text-sm font-medium text-ink";
 const linkLook = "underline decoration-line-strong underline-offset-4 hover:text-ink touch:min-h-11 touch:min-w-11";

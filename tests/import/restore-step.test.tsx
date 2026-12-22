@@ -47,7 +47,7 @@ describe("BackupStep", () => {
   });
 
   it("says what a copy in Deleted holds", () => {
-    expect(step([book("Road", { existing: here({ deleted: true }) })]).html).toContain("is in Deleted: 900 words, changed Dec 3, 2026. It stays there.");
+    expect(step([book("Road", { existing: here({ deleted: true }) })]).html).toContain("is in Deleted: 900 words, changed 3 Dec 2026. It stays there.");
   });
 
   it("ticks the settings only where no book was ever made", () => {

@@ -360,7 +360,7 @@ test("a chapter with 60 lists inside each other keeps every word, twice over", a
     expect((await manuscript(page).innerText()).match(/level\d+\./g)).toEqual(words);
   }
   await shoot(page, "import-deep-1440");
-  for (const format of ["txt", "docx", "pdf"]) expect((await bytesOf(api, `/api/projects/${from}/export?format=${format}`)).length, format).toBeGreaterThan(300);
+  for (const format of ["txt", "docx", "pdf", "epub"]) expect((await bytesOf(api, `/api/projects/${from}/export?format=${format}`)).length, format).toBeGreaterThan(300);
 });
 
 test("the whole library, out of Settings and back into an empty shelf", async ({ page, api }) => {

@@ -46,11 +46,17 @@ services:
     environment:
       APP_ORIGIN: ${LONGHAND_ORIGIN:-http://longhand.localhost:${LONGHAND_PORT:-3210}}
       DATA_DIR: /data
+      # Folder copies go here. If it is missing or not writable, copies stay off and the rest of the app works as usual.
+      BACKUP_DIR: /backups
     # This computer only. For other devices use Tailscale, as the guide explains.
     ports: ["127.0.0.1:${LONGHAND_PORT:-3210}:3210"]
     volumes:
       - images:/data
       - secrets:/secrets:ro
+      # Your own folder on this computer. Copies are written here and the newest 14 are kept.
+      - type: bind
+        source: ${LONGHAND_BACKUP_DIR:-${HOME}/Longhand backups}
+        target: /backups
     cap_drop: [ALL]
     # Chromium, which makes the PDFs, needs a few more system calls than Docker allows to build its own sandbox.
     security_opt: ["no-new-privileges:true", "seccomp:./docker/seccomp.json"]

@@ -352,7 +352,7 @@ function dayName(iso: string): string {
   yesterday.setDate(yesterday.getDate() - 1);
   if (day === localDay()) return "Today";
   if (day === localDay(yesterday)) return "Yesterday";
-  return new Date(iso).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 }
 
 function words(count: number): string {

@@ -21,8 +21,12 @@ A private place to write novels. It runs on your own computer, for one writer. Y
 - **Search and replace** across the whole book.
 - **Writing checks.** Spelling, grammar and repeated words are underlined while you write. Click an underlined word to see suggestions. The checks panel also shows long sentences. Everything is checked on your own device, and your text only changes when you choose a suggestion.
 - **Goals and live word counts.** Daily, weekly, monthly, chapter, book and milestone goals, with streaks. The counts change while you type, and words you delete are taken off again.
+- **Writing sprints.** Write for 15, 25 or 45 minutes and see how many words you wrote.
+- **Read aloud.** Hear a chapter while each sentence is marked. Only voices installed on your device are used, so your text stays there.
+- **Typewriter scrolling,** if you want it: the line you are writing stays in the middle of the screen.
 - **Import** Word (.docx), Markdown (.md), text (.txt) and Longhand files. You see what is in a file before anything is added.
-- **Export** to Word, to a typeset 6 by 9 inch PDF, and to plain text.
+- **Export** to Word, to a typeset 6 by 9 inch PDF, to an e-book (EPUB) for Kindle and other readers, and to plain text.
+- **Automatic copies** of all your books in a folder on your computer. [How it works](docs/RUN-LOCALLY.md#copies-in-a-folder).
 - **Backup to Google Drive,** if you want it, in a folder of your own, by hand or automatically. [How to set it up](docs/GOOGLE-DRIVE.md).
 - **Works on a phone and a tablet,** with a layout made for each, over a private network.
 

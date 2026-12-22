@@ -39,7 +39,7 @@ export function SettingsForm({ initial }: { initial: Preferences }) {
     >
       <AppearanceSection prefs={prefs} save={save} />
       <WritingSection prefs={prefs} save={save} preview={preview} />
-      <BackupSection />
+      <BackupSection prefs={prefs} save={save} />
       <ToolbarSection prefs={prefs} save={save} />
       <ShortcutsSection prefs={prefs} save={save} />
       <ChecksSection prefs={prefs} save={save} />

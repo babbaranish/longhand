@@ -12,8 +12,8 @@ function sentFrom(platform: string, shortcuts: Preferences["shortcuts"] = DEFAUL
   vi.stubGlobal("navigator", { platform });
   return renderToStaticMarkup(
     <TopBar
-      projectId="p" title="A book" status={null} chaptersShown tool={null} outlineShown={false} shortcuts={shortcuts}
-      onChapters={nothing} onTool={nothing} onFocusMode={nothing} onDetails={nothing}
+      projectId="p" title="A book" status={null} chaptersShown tool={null} outlineShown={false} reading={false} shortcuts={shortcuts}
+      onChapters={nothing} onTool={nothing} onFocusMode={nothing} onDetails={nothing} onReadAloud={nothing}
     />,
   );
 }

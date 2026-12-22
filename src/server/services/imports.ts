@@ -551,7 +551,8 @@ async function addLoose(tx: Tx, userId: string, backup: Backup, library: Library
 
 /** The settings in a file, each held to the rule for a change made in Settings. What breaks its rule is left out. */
 function settingsIn(library: LibraryFile | null): Partial<Preferences> {
-  const { shortcuts, ...rules } = preferencesUpdate.shape;
+  // Copies to a folder belong to the computer, not to the library.
+  const { shortcuts, ...rules } = preferencesUpdate.omit({ folderBackupHours: true }).shape;
   const good = (names: readonly string[], ruleOf: (name: string) => z.ZodType, saved: Record<string, unknown> = {}) =>
     Object.fromEntries(
       names.flatMap((name) => {

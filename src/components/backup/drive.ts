@@ -35,7 +35,7 @@ export function nextBackupText({ nextBackupAt, lastBackupAt }: DriveStatus, now 
   // Without anything new it stays due, and nothing starts.
   if (next <= now) return `Due now, it starts within a few minutes${lastBackupAt ? " if anything has changed" : ""}.`;
   const soon = next.getTime() - now.getTime() < 6 * DAY;
-  const at = next.toLocaleString(undefined, {
+  const at = next.toLocaleString("en-GB", {
     weekday: "short", hour: "numeric", minute: "2-digit", ...(!soon && { day: "numeric", month: "short" }),
   });
   return `Next one around ${at}.`;
@@ -148,7 +148,7 @@ export function readableSize(bytes: number): string {
   return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
 
-export const readableDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const readableDate = (iso: string) => new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 /** "Saved" is said only after Google's checksum matched, which is when the server calls a transfer done. */
 export function transferText({ status, bytesTotal, bytesDone, error }: Transfer): string {

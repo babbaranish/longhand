@@ -18,7 +18,7 @@ describe("goals on the page", () => {
     const html = renderToStaticMarkup(
       <GoalItem view={{ goal, name: "Finish the book", state: "overdue", progress }} nameId="n" today="2026-12-20" onChange={nothing} onEdit={nothing} />,
     );
-    for (const words of ["400 of 1,000 words, 600 left", "1 of 3 chapters done", "Overdue, it was due Dec 1, 2026", 'aria-label="Complete"', 'aria-label="Pause"']) {
+    for (const words of ["400 of 1,000 words, 600 left", "1 of 3 chapters done", "Overdue, it was due 1 Dec 2026", 'aria-label="Complete"', 'aria-label="Pause"']) {
       expect(html).toContain(words);
     }
   });
@@ -34,6 +34,6 @@ describe("goals on the page", () => {
     const days = lastDays("2026-12-20", 366).map((day) => ({ day, words: day === "2026-12-20" ? 70 : 0 }));
     const html = renderToStaticMarkup(<History days={days} goals={{ days: 50, weeks: 0, months: 0 }} />);
     expect(html.match(/<th scope="row">/g)).toHaveLength(14);
-    expect(html).toContain("70 words in the last 14 days. The most was 70, Sun, Dec 20.");
+    expect(html).toContain("70 words in the last 14 days. The most was 70, Sun 20 Dec.");
   });
 });

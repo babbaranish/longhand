@@ -11,6 +11,7 @@ import { useTransfers } from "./useTransfers";
 const FORMATS: { format: ExportFormat; label: string }[] = [
   { format: "docx", label: "Word" },
   { format: "pdf", label: "PDF" },
+  { format: "epub", label: "E-book" },
   { format: "txt", label: "Text" },
 ];
 

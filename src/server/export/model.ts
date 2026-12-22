@@ -54,7 +54,7 @@ export async function loadBook(userId: string, projectId: string): Promise<Book>
   const contents = new Map<string, JSONContent>();
   for (const [nodeId, state] of states) contents.set(nodeId, toJSON(state));
 
-  const assetIds = new Set<string>();
+  const assetIds = new Set<string>(project.coverAssetId ? [project.coverAssetId] : []);
   for (const content of contents.values()) collectAssetIds(content, assetIds);
   const loaded = await Promise.all([...assetIds].map(async (id) => [id, await loadAsset(userId, id)] as const));
   const images = new Map<string, BookImage>();

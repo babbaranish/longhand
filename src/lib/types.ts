@@ -348,7 +348,7 @@ export interface WritingStats {
   days: { day: string; words: number }[];
 }
 
-export const EXPORT_FORMATS = ["docx", "pdf", "txt"] as const;
+export const EXPORT_FORMATS = ["docx", "pdf", "epub", "txt"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 export const THEMES = ["system", "light", "dark"] as const;
@@ -392,6 +392,21 @@ export interface Preferences {
   ignoredRules: string[];
   /** underline spelling, grammar and repeated words without the checks panel */
   underlineChecks: boolean;
+  /** keep the line being written in the middle of the screen */
+  typewriterScroll: boolean;
+  /** hours between copies saved in the backup folder on this computer; 0 is off */
+  folderBackupHours: 0 | AutoBackupHours;
+}
+
+/** GET and POST /api/backup-folder. POST saves a copy now. */
+export interface FolderBackupStatus {
+  /** false when no folder is joined to the app, or it can't be written to */
+  ready: boolean;
+  /** when the newest copy was saved */
+  lastAt: string | null;
+  lastBytes: number | null;
+  /** the last try failed, and none has worked since */
+  failed: boolean;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -419,6 +434,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   dictionary: [],
   ignoredRules: [],
   underlineChecks: true,
+  typewriterScroll: false,
+  folderBackupHours: 0,
 };
 
 /** Name of the Y.XmlFragment that holds a chapter's content. Never change: stored manuscripts depend on it. */

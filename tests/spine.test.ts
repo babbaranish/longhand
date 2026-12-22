@@ -70,7 +70,7 @@ describe("lettering", () => {
     expect(text.length).toBeLessThan(120);
   });
   it("counts wide scripts as wide", () => {
-    expect(lettering("海".repeat(20), 60, 304).size).toBeLessThan(lettering("a".repeat(20), 60, 304).size);
+    expect(lettering("海".repeat(20), 44, 304).size).toBeLessThan(lettering("a".repeat(20), 44, 304).size);
   });
 });
 
