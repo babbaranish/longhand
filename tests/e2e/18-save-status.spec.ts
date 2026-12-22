@@ -94,7 +94,7 @@ test("the bar says what is true at each step, and never saved before the server 
   expect(await api.text(chapter)).toBe("Here. More and more");
   const time = bar(page).locator("time");
   await expect(time).toContainText("just now");
-  expect(await time.getAttribute("title")).toMatch(/^December \d+, 2026 at \d+:\d\d [AP]M$/);
+  expect(await time.getAttribute("title")).toMatch(/^\d+ [A-Z][a-z]+ \d{4} at \d\d:\d\d$/);
 });
 
 test("the time next to saved grows older", async ({ page, api }) => {

@@ -18,7 +18,7 @@ const icon = { "aria-hidden": true, size: 18, strokeWidth: 1.75 } as const;
 const link = "flex h-9 shrink-0 items-center justify-center gap-2 rounded-sm px-2.5 text-sm font-medium hover:bg-ink/8 active:bg-ink/12 touch:h-11 touch:min-w-11";
 
 /** From 75rem there is room for a name under each icon, in a bar that is no higher for it. */
-const named = "min-[75rem]:h-10! min-[75rem]:w-auto! min-[75rem]:min-w-11 min-[75rem]:flex-col min-[75rem]:gap-1 min-[75rem]:px-1!";
+const named = "min-[75rem]:h-10! min-[75rem]:w-auto! min-[75rem]:min-w-11 min-[75rem]:flex-col min-[75rem]:gap-1 min-[75rem]:px-0.5! min-[80rem]:px-1!";
 const Name = ({ children }: { children: string }) => (
   <span aria-hidden="true" className="text-xs leading-none font-normal whitespace-nowrap max-[75rem]:hidden">{children}</span>
 );
