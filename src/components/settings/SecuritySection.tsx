@@ -5,6 +5,7 @@ import { Button, Dialog, Field, Input, useFieldErrors } from "@/components/ui";
 import {
   addPasskey,
   deletePasskey,
+  hasPassword,
   listPasskeys,
   signOut,
   signOutOtherDevices,
@@ -19,6 +20,8 @@ import {
   type OnlyCopy,
 } from "@/lib/manuscript/local";
 import { Section } from "./PageFrame";
+import { ConfirmItsYou } from "./ConfirmItsYou";
+import { PasswordSettings } from "./PasswordSettings";
 import { RecoveryCodesDialog } from "./RecoveryCodesDialog";
 import { downloadText, errorMessage, onlyCopiesText } from "./actions";
 import { focusTargetAfter } from "./focus";
@@ -71,6 +74,7 @@ function PasskeyForm({ busy, onAdd, onCancel }: { busy: boolean; onAdd(name: str
 
 export function SecuritySection() {
   const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null>(null);
+  const [passwordSet, setPasswordSet] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,6 +100,9 @@ export function SecuritySection() {
     listPasskeys()
       .then(setPasskeys)
       .catch((caught) => setError(errorMessage(caught, "Could not load your passkeys. Refresh the page to try again.")));
+    hasPassword()
+      .then(setPasswordSet)
+      .catch((caught) => setError(errorMessage(caught, "Could not load your sign-in settings. Refresh the page to try again.")));
   }, []);
 
   // The form's button is gone while the form is open, so focus returns to the add button when it closes.
@@ -229,16 +236,18 @@ export function SecuritySection() {
     setOnlyCopies({ ...onlyCopies, downloaded: true });
   }
 
-  const onlyPasskey = passkeys !== null && passkeys.length < 2;
+  const onlyPasskey = passkeys !== null && passkeys.length < 2 && !passwordSet;
 
   return (
     <Section id="security" title="Security">
+      <PasswordSettings isSet={passwordSet} onSet={() => setPasswordSet(true)} />
+
       <div className="grid gap-3">
         <h3 className="text-sm font-medium">Passkeys</h3>
         {passkeys === null ? (
           <p className="text-sm text-ink-soft">Loading passkeys</p>
         ) : passkeys.length === 0 ? (
-          <p className="text-sm text-ink-soft">You have no passkeys. Add one to keep signing in.</p>
+          <p className="text-sm text-ink-soft">{passwordSet ? "You have no passkeys." : "You have no passkeys. Add one, or set a password, to keep signing in."}</p>
         ) : (
           <ul className="grid">
             {passkeys.map((passkey) => (
@@ -263,9 +272,9 @@ export function SecuritySection() {
           </ul>
         )}
         {onlyPasskey && passkeys?.length === 1 && (
-          <p className="text-sm text-ink-soft">Add another passkey before you remove this one.</p>
+          <p className="text-sm text-ink-soft">Set a password or add another passkey before you remove this one.</p>
         )}
-        <p className="text-sm text-ink-soft">You may be asked to confirm it is you before you change passkeys.</p>
+        <p className="text-sm text-ink-soft">You may be asked to confirm it is you before you change how you sign in.</p>
         {adding ? (
           <PasskeyForm busy={busy} onAdd={(name) => void add(name)} onCancel={() => setAdding(false)} />
         ) : (
@@ -280,7 +289,7 @@ export function SecuritySection() {
       <div className="grid items-start gap-3">
         <h3 className="text-sm font-medium">Recovery codes</h3>
         <p className="text-sm text-ink-soft">
-          Use a recovery code to sign in if you lose every passkey. If you did not save your codes, make new ones now.
+          Use a recovery code to sign in if you forget your password or lose your passkeys. If you did not save your codes, make new ones now.
         </p>
         <div>
           <Button variant="quiet" onClick={() => setCodesOpen(true)}>
@@ -367,6 +376,7 @@ export function SecuritySection() {
         </p>
       )}
 
+      <ConfirmItsYou />
       <RecoveryCodesDialog open={codesOpen} onClose={() => setCodesOpen(false)} />
 
       <Dialog
@@ -386,7 +396,7 @@ export function SecuritySection() {
       >
         <p className="text-sm text-ink-soft">
           You will no longer be able to sign in with “{removing?.passkey.name || "Unnamed passkey"}”. Your other devices
-          will be signed out. Make sure you can still use another passkey.
+          will be signed out. Make sure you can still use your password or another passkey.
         </p>
       </Dialog>
 

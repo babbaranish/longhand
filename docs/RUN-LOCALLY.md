@@ -34,7 +34,7 @@ For way 1:
 For both ways:
 
 - **A browser:** Chrome, Edge or Firefox. Safari does not open `longhand.localhost`. To use Safari, follow [Use it on your phone](#use-it-on-your-phone), which gives you an address that works in every browser.
-- **Something that can hold a passkey.** On Windows, set up Windows Hello first (Settings, Accounts, Sign-in options). On a Mac, use Touch ID. On Linux, use Chrome signed in to a Google account, or a security key with a PIN. Firefox on Linux only works with a security key. Some password managers, such as Bitwarden, refuse `http://longhand.localhost`. If yours shows an error, turn it off for this address and try again.
+- **For a passkey only: something that can hold it.** You can use a password instead and skip this. On Windows, set up Windows Hello first (Settings, Accounts, Sign-in options). On a Mac, use Touch ID. On Linux, use Chrome signed in to a Google account, or a security key with a PIN. Firefox on Linux only works with a security key. Some password managers, such as Bitwarden, refuse `http://longhand.localhost`. If yours shows an error, turn it off for this address and try again.
 - **Git**, if you want easy updates: [git-scm.com](https://git-scm.com/downloads).
 
 ## Get the code
@@ -52,7 +52,7 @@ Run every other command in this guide in that folder.
 
 ## Choose your address first
 
-A passkey only works at the address it was created for. So decide this before you create your account:
+A passkey only works at the address it was created for, and Longhand only opens at one address at a time. So decide this before you create your account:
 
 - **Only on this computer:** use `http://longhand.localhost:3210`. There is nothing to do. The name always means "this computer", and no internet address is involved.
 - **On your phone too, or in Safari:** first start Longhand, then follow [Use it on your phone](#use-it-on-your-phone), and only then create your account.
@@ -179,7 +179,7 @@ Use this on a new computer, or to go back to an earlier day. Your current writin
    docker compose up -d
    ```
 
-7. In Settings, check your passkeys and make new recovery codes. A backup brings back passkeys you removed and codes you used after it was made.
+7. In Settings, set your password again if you use one, check your passkeys and make new recovery codes. A backup brings back the password, passkeys and codes from the time it was made.
 
 When you are sure that everything is there, remove the old copy:
 
@@ -187,7 +187,7 @@ When you are sure that everything is there, remove the old copy:
 docker compose exec db dropdb -U owner longhand_before
 ```
 
-Sign in at the same address as before. If you cannot use that address any more, sign in with a recovery code and add a new passkey.
+Sign in as before. Passkeys only work at the address they were made for. If you cannot use that address any more, sign in with your password or a recovery code.
 
 ### Copies in a folder
 
@@ -333,13 +333,13 @@ A restore never replaces anything. It makes a new database and a new images fold
      -c 'ALTER DATABASE longhand_restored RENAME TO longhand'
    ```
 
-3. In `.env.local`, change `DATA_DIR` to the new images folder. On a new Mac, also set `APP_ORIGIN` to the address you used before: your passkey only works there. If you cannot use that address any more, sign in with a recovery code and add a new passkey.
+3. In `.env.local`, change `DATA_DIR` to the new images folder. On a new Mac, also set `APP_ORIGIN` to the address you used before: your passkey only works there. If you cannot use that address any more, sign in with your password or a recovery code.
 
 4. If you want exactly the older text, clear the website data for Longhand's address in every browser you use it in. Each browser keeps its own copy and adds anything that is missing. This also removes writing that was never saved to Longhand.
 
 5. Run `npx tsx scripts/migrate.ts`, then start Longhand and sign in again. A restore signs out every device.
 
-6. In Settings, check your passkeys and make new recovery codes. The backup brings back passkeys you removed and codes you used after it was made.
+6. In Settings, set your password again if you use one, check your passkeys and make new recovery codes. The backup brings back the password, passkeys and codes from the time it was made.
 
 7. On a new Mac, run `npx tsx scripts/backup.ts` once yourself, then `npx tsx scripts/backup.ts --show-key`, and write the new key down. Only then turn on the daily backup. Keep the old key too: the older backups still need it.
 
@@ -392,18 +392,18 @@ Longhand has one account: yours. You do this once.
 
 1. Open Longhand at the address you chose. It shows **Set up Longhand**.
 2. Type your name and the setup code. You get the code as described for [Docker](#start-it-for-the-first-time) or [the Mac](#set-it-up).
-3. Choose **Create my passkey** and follow your browser. The passkey replaces a password: you sign in with your fingerprint, face or device PIN.
-4. Save the recovery codes on paper or in a password manager. Each one signs you in once, if you ever lose your passkey.
+3. Choose a password of at least 10 characters and press **Create my account**. Or press **Use a passkey instead**, then **Create my passkey**, to sign in with your fingerprint, face or device PIN.
+4. Save the recovery codes on paper or in a password manager. Each one signs you in once, if you ever forget your password or lose your passkey.
 
 After this, the setup code opens nothing any more.
 
-It is wise to add a second passkey in Settings, for example on your phone or a security key.
+You can have both. In Settings, under Security, you can set or change the password and add passkeys, for example on your phone. Either one signs you in.
 
 ## Use it on your phone
 
 [Tailscale](https://tailscale.com) makes a private network between your own devices. Longhand stays off the internet.
 
-Do this before you create your account. A passkey made at `longhand.localhost` does not work at the new address, or the other way round. If you already have an account, sign in at the new address with a recovery code and add a passkey there.
+Do this before you create your account if you want to use a passkey. A passkey made at `longhand.localhost` does not work at the new address, or the other way round. A password works at both. If you already have an account, sign in at the new address with your password or a recovery code, and add a passkey there.
 
 1. Install Tailscale on the computer and on the phone, and sign in to the same Tailscale account on both.
 2. On the Tailscale admin page, under DNS, turn on MagicDNS and HTTPS certificates. The name of your computer then appears in a public list of certificates, so rename it in Tailscale first if its name is personal.
@@ -552,9 +552,10 @@ With Docker, `docker compose ps -a` shows what is running, and `docker compose l
 | `service "setup" didn't complete successfully` | Run `docker compose logs setup`. If the disk is full, make room and run `docker compose up -d` again. |
 | `That setup code is not right.` | Copy the whole line that the command printed, or only the part after `=`. |
 | `Setup took too long. Enter the setup code again.` | Type the code again and finish the passkey step within a few minutes. |
-| `Longhand is already set up. Sign in with your passkey.` | The account exists. If you lost the passkey, choose **Use a recovery code instead** on the sign-in page. |
+| `Longhand is already set up. Go to the sign-in page.` | The account exists. If you forgot the password or lost the passkey, choose **Use a recovery code instead** on the sign-in page. |
 | The browser offers no passkey when you sign in | You are at another address or in another browser than the one you created it in. Use that one, or a recovery code. |
-| You lost your passkey and your recovery codes | Longhand has no way back in without one of them. Your writing is still in its database, so do not delete anything, and [ask for help](https://github.com/babbaranish/longhand/issues). |
+| You prefer a password to your passkey | Sign in, with a recovery code if needed. Then open Settings, Security, and choose **Set a password**. |
+| You lost your password or passkey, and your recovery codes | Longhand has no way back in without one of them. Your writing is still in its database, so do not delete anything, and [ask for help](https://github.com/babbaranish/longhand/issues). |
 | `PDF export could not start Chromium safely on this computer.` | Your system does not let Chromium build its safety sandbox. Some Linux systems block this. Export to Word and make the PDF there. Longhand never turns the sandbox off. |
 | `PDF export needs Google Chrome installed on this computer.` | Install Google Chrome, then try again. |
 | `Postgres is not answering.` (Mac without Docker) | Run `brew services start postgresql@17`. |

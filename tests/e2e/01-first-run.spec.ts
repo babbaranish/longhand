@@ -27,6 +27,7 @@ test("setting up makes one passkey, shows the codes once and lands on an empty s
 
   await page.getByLabel("Your name").fill("Test Writer");
   await page.getByLabel("Setup code").fill("not-the-right-setup-code");
+  await page.getByRole("button", { name: "Use a passkey instead" }).click();
   await page.getByRole("button", { name: "Create my passkey" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "That setup code is not right. Paste only the part after SETUP_CODE=, without spaces." })).toBeVisible();
 

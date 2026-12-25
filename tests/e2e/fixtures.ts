@@ -85,6 +85,8 @@ export async function createAccount(page: Page, code = SETUP_CODE): Promise<stri
   const device = await addAuthenticator(page);
   await page.getByLabel("Your name").fill("Test Writer");
   await page.getByLabel("Setup code").fill(code);
+  const choose = page.getByRole("button", { name: "Use a passkey instead" });
+  if (await choose.isVisible()) await choose.click();
   await page.getByRole("button", { name: "Create my passkey" }).click();
   let recoveryCodes: string[] = [];
   try {

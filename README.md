@@ -58,9 +58,9 @@ This works on Windows, Mac and Linux. Everyone who does this gets their own priv
    docker compose exec app grep SETUP_CODE /secrets/app.env
    ```
 
-5. **Open http://longhand.localhost:3210** in Chrome, Edge or Firefox, or your Tailscale address if you set one up in step 3. Enter your name and the setup code, and create your passkey with your fingerprint, your face, a PIN or a security key. On Linux, use Chrome: it can keep the passkey in your Google account. Firefox on Linux needs a security key. There is no password.
+5. **Open http://longhand.localhost:3210** in Chrome, Edge or Firefox, or your Tailscale address if you set one up in step 3. Enter your name and the setup code, and choose a password. You can use a passkey instead (your fingerprint, your face, a PIN or a security key), or add one later in Settings. Both work side by side.
 
-6. **Save your recovery codes**, on paper or in a password manager. They are the only way in if you lose your passkey.
+6. **Save your recovery codes**, on paper or in a password manager. They are the only way in if you forget your password or lose your passkey.
 
 7. **Start your first book.**
 
@@ -93,7 +93,7 @@ None of that helps when the disk breaks, so **make backups**:
 ## Security and privacy
 
 - Longhand only answers on your own computer. No accounts elsewhere, no tracking, no AI services. Once installed, it makes no connections to the internet, except to Google if you connect a Google Drive folder.
-- You sign in with a passkey. Recovery codes are the only other way in.
+- You sign in with a password, a passkey, or either one. Recovery codes are the only other way in. Only a scrambled form (a hash) of your password is stored, and wrong guesses are limited.
 - The app uses a database login that can only read and change rows.
 - The browser that makes your PDFs runs in its sandbox, with scripts and network access off.
 

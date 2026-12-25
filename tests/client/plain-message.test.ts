@@ -39,7 +39,11 @@ describe("plain problems", () => {
     expect(plainProblems(z.object({ a: z.string().min(3).regex(/b/) }), { a: "x" })).toEqual({ a: "Needs at least 3 characters." });
   });
 
-  it("asks for both fields of the setup form", () => {
-    expect(plainProblems(setupForm, { name: "", code: " " })).toEqual({ name: "Needs a name.", code: "Paste the setup code here." });
+  it("asks for every field of the setup form", () => {
+    expect(plainProblems(setupForm, { name: "", code: " ", password: "short" })).toEqual({
+      name: "Needs a name.",
+      code: "Paste the setup code here.",
+      password: "Use at least 10 characters.",
+    });
   });
 });

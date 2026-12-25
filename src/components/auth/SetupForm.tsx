@@ -3,21 +3,28 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Field, Input, useFieldErrors } from "@/components/ui";
-import { CodeError, regenerateRecoveryCodes, setUp } from "@/lib/auth-client";
+import { CodeError, regenerateRecoveryCodes, setUp, setUpWithPassword } from "@/lib/auth-client";
+import { PasswordField } from "./PasswordField";
 import { RecoveryCodes } from "./RecoveryCodes";
-import { setupForm } from "./schemas";
+import { passkeySetupForm, setupForm } from "./schemas";
 import { setupCodeFrom } from "./setup-code";
 
 export function SetupForm() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [withPasskey, setWithPasskey] = useState(false);
   const [created, setCreated] = useState(false);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { errors, valid, formProps, refuse } = useFieldErrors(setupForm, { name, code });
+  const { errors, valid, formProps, refuse } = useFieldErrors(withPasskey ? passkeySetupForm : setupForm, {
+    name,
+    code,
+    password,
+  });
 
   async function submit() {
     if (busy) return;
@@ -26,7 +33,8 @@ export function SetupForm() {
     try {
       // The account can exist while its codes failed to load, so a retry must not create it again.
       if (!created) {
-        await setUp(name, setupCodeFrom(code));
+        if (withPasskey) await setUp(name, setupCodeFrom(code));
+        else await setUpWithPassword(name, setupCodeFrom(code), password);
         setCreated(true);
       }
       setCodes(await regenerateRecoveryCodes());
@@ -51,10 +59,10 @@ export function SetupForm() {
       <h1 className="font-serif text-3xl">Set up Longhand</h1>
       <p className="mt-3 text-ink-soft">
         {created
-          ? "Your passkey is ready. The last step is to save your recovery codes."
-          : "This makes the one account that can open your books. You will sign in with a passkey, using your fingerprint, face or device password."}
+          ? "Your account is ready. The last step is to save your recovery codes."
+          : "This makes the one account that can open your books. Choose a password or a passkey. You can add the other one later in Settings."}
       </p>
-      {!created && (
+      {!created && withPasskey && (
         <p className="mt-3 text-ink-soft">
           Your passkey will only work at the address you are using now. If you also want to write on your phone, read
           “Use it on your phone” in docs/RUN-LOCALLY.md first.
@@ -81,6 +89,7 @@ export function SetupForm() {
                 spellCheck={false}
               />
             </Field>
+            {!withPasskey && <PasswordField value={password} onChange={setPassword} error={errors.password} isNew />}
           </>
         )}
         {error && (
@@ -88,9 +97,16 @@ export function SetupForm() {
             {error}
           </p>
         )}
-        <Button type="submit" busy={busy} className="justify-self-start">
-          {created ? "Show my recovery codes" : "Create my passkey"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-5">
+          <Button type="submit" busy={busy}>
+            {created ? "Show my recovery codes" : withPasskey ? "Create my passkey" : "Create my account"}
+          </Button>
+          {!created && (
+            <Button variant="quiet" disabled={busy} onClick={() => setWithPasskey(!withPasskey)}>
+              {withPasskey ? "Use a password instead" : "Use a passkey instead"}
+            </Button>
+          )}
+        </div>
       </form>
     </>
   );

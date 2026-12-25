@@ -63,6 +63,8 @@ export function useFieldErrors<T>(schema: z.ZodType<T>, values: Record<string, u
   function formProps(onValid: (data: T) => void) {
     return {
       noValidate: true,
+      // Sent before the scripts are ready, a form without this puts a password in the address.
+      method: "post" as const,
       onChange: (event: FormEvent<HTMLFormElement>) => {
         const name = nameOf(event.target);
         if (name) changed.current.add(name);

@@ -53,7 +53,7 @@ export function RecoverForm() {
           Sign in
         </Button>
         <Link href="/sign-in" className="inline-flex items-center text-sm text-ink-soft underline hover:text-ink touch:min-h-11">
-          Use a passkey instead
+          Back to sign in
         </Link>
       </div>
     </form>

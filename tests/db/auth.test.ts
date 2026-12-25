@@ -2,7 +2,7 @@ import { ORIGIN } from "../auth/env";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountExists, auth, removePasskey } from "@/server/auth";
 import { type Db, schema } from "@/server/db";
 import { redeemRecoveryCode, regenerateRecoveryCodes } from "@/server/services/recovery";
@@ -144,5 +144,64 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("account", () => {
     const sessions = await testDb.select().from(schema.session).where(eq(schema.session.userId, "writer"));
     expect(sessions.map((row) => row.token)).toEqual(["here"]);
     await expect(removePasskey("writer", "missing", "here")).rejects.toThrow("could not be found");
+  });
+
+  it("creates one account when a password setup and a passkey setup finish together", async () => {
+    const withPassword = () => open().send("/setup/password", { name: "Writer", code: CODE, password: "three quiet lamps" });
+    for (const left of [false, true]) {
+      await clean();
+      if (left) await seed();
+      const page = open();
+      const response = await begin(page);
+      const done = await Promise.all([finish(page, response), withPassword(), withPassword()]);
+      expect(done.filter((answer) => answer.status === 200)).toHaveLength(1);
+      expect(await writers()).toBe(1);
+      expect((await testDb.$count(schema.passkey)) + (await testDb.$count(schema.account))).toBe(1);
+      expect(await accountExists()).toBe(true);
+    }
+  });
+
+  it("gives no session for an old password that is changed while it is being checked", async () => {
+    const page = open();
+    await page.send("/setup/password", { name: "Writer", code: CODE, password: "the old password" });
+    const { password } = await auth().$context;
+    const verify = password.verify;
+    const spy = vi.spyOn(password, "verify").mockImplementationOnce(async (input) => {
+      const right = await verify(input);
+      expect((await page.send("/password/set", { password: "the new password" })).status).toBe(200);
+      return right;
+    });
+    expect((await open().send("/password/sign-in", { password: "the old password" })).status).toBe(401);
+    spy.mockRestore();
+    expect(await testDb.$count(schema.session)).toBe(1);
+    expect((await open().send("/password/sign-in", { password: "the new password" })).status).toBe(200);
+  });
+
+  it("does not change the password for a session that was ended meanwhile", async () => {
+    const page = open();
+    await page.send("/setup/password", { name: "Writer", code: CODE, password: "the old password" });
+    const { password } = await auth().$context;
+    const hash = password.hash;
+    const spy = vi.spyOn(password, "hash").mockImplementationOnce(async (text) => {
+      await testDb.delete(schema.session);
+      return hash(text);
+    });
+    expect((await page.send("/password/set", { password: "a thief's password" })).status).toBe(401);
+    spy.mockRestore();
+    expect((await open().send("/password/sign-in", { password: "the old password" })).status).toBe(200);
+  });
+
+  it("keeps one password when two are saved at once, and then lets the last passkey go", async () => {
+    await seed();
+    const [code] = await regenerateRecoveryCodes("writer");
+    const page = open();
+    await page.send("/recovery/sign-in", { code });
+    await testDb.insert(schema.passkey).values(key("a"));
+    const saved = await Promise.all(["first password", "second password"].map((password) => page.send("/password/set", { password })));
+    // The first one saved gives this browser a new session, so the other is refused.
+    expect(saved.map((answer) => answer.status).sort()).toEqual([200, 401]);
+    expect(await testDb.$count(schema.account)).toBe(1);
+    expect((await page.send("/passkey/remove", { id: "a" })).status).toBe(200);
+    expect(await accountExists()).toBe(true);
   });
 });

@@ -249,3 +249,96 @@ describe("sessions", () => {
     expect((await page.send("/passkey/list-user-passkeys")).status).toBe(200);
   });
 });
+
+describe("password", () => {
+  const PASSWORD = "three quiet lamps";
+  const setUp = (page: Browser, password = PASSWORD, code = CODE) => page.send("/setup/password", { name: "Maren", code, password });
+  const later = (minutes: number) => vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + minutes * 60_000 });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("sets up the account without a passkey, and stores only a hash", async () => {
+    const page = open();
+    const done = await setUp(page);
+    expect(done).toMatchObject({ status: 200, body: { ok: true } });
+    expect(done.headers.getSetCookie().join()).toMatch(/session_token.*HttpOnly.*SameSite=Strict/i);
+    expect(data.user).toHaveLength(1);
+    expect(data.account).toHaveLength(1);
+    expect(JSON.stringify(data)).not.toContain(PASSWORD);
+    expect((await page.send("/password/status")).body).toEqual({ set: true });
+  });
+
+  it("needs the setup code and a long enough password", async () => {
+    expect((await setUp(open(), PASSWORD, "wrong")).status).toBe(401);
+    expect((await setUp(open(), "short")).status).toBe(400);
+    expect(data.user).toHaveLength(0);
+  });
+
+  it("closes both ways of setting up once either is used", async () => {
+    await setUp(open());
+    expect((await setUp(open(), "another password")).status).toBe(409);
+    expect((await open().send("/setup/start", { name: "B", code: CODE })).status).toBe(409);
+    const token = encodeURIComponent(issueSetupToken("B"));
+    expect((await open().send(`/passkey/generate-register-options?context=${token}`)).status).toBe(409);
+  });
+
+  it("does not let a password setup follow a passkey setup, or a started passkey setup follow a password", async () => {
+    const page = open();
+    const response = softwarePasskey({ origin: ORIGIN }).create(await begin(page));
+    await setUp(open());
+    expect((await finish(page, response)).status).toBe(409);
+    expect(data.passkey).toHaveLength(0);
+  });
+
+  it("signs in with the right password only, and keeps the token out of the answer", async () => {
+    await setUp(open());
+    const page = open();
+    expect((await page.send("/password/sign-in", { password: "three quiet lamp" })).status).toBe(401);
+    expect((await page.send("/passkey/list-user-passkeys")).status).toBe(401);
+    expect(await page.send("/password/sign-in", { password: PASSWORD })).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await page.send("/passkey/list-user-passkeys")).status).toBe(200);
+  });
+
+  it("limits guesses, whatever address the caller claims", async () => {
+    await setUp(open());
+    const statuses = [];
+    for (let i = 0; i < 6; i++) {
+      const claim = { "x-forwarded-for": `203.0.113.${i}` };
+      statuses.push((await open().send("/password/sign-in", { password: "not this one" }, claim)).status);
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
+  it("can be added to a passkey account, and both then work", async () => {
+    const key = softwarePasskey({ origin: ORIGIN });
+    const page = open();
+    await finish(page, key.create(await begin(page)));
+    expect((await page.send("/password/status")).body).toEqual({ set: false });
+    expect((await open().send("/password/sign-in", { password: PASSWORD })).status).toBe(401);
+    expect((await page.send("/password/set", { password: PASSWORD })).status).toBe(200);
+    expect((await open().send("/password/sign-in", { password: PASSWORD })).status).toBe(200);
+    const other = open();
+    const { body } = await other.send("/passkey/generate-authenticate-options");
+    expect((await other.send("/passkey/verify-authentication", { response: key.get(body.challenge) })).status).toBe(200);
+  });
+
+  it("can be changed only by a recent sign-in, which ends the other sessions and the old password", async () => {
+    const page = open();
+    await setUp(page);
+    const elsewhere = open();
+    await elsewhere.send("/password/sign-in", { password: PASSWORD });
+    expect((await open().send("/password/set", { password: "a stranger's own" })).status).toBe(401);
+    later(11);
+    const change = () => page.send("/password/set", { password: "four louder lamps" });
+    expect(await change()).toMatchObject({ status: 403, body: { code: "SESSION_NOT_FRESH" } });
+    expect((await page.send("/password/sign-in", { password: PASSWORD })).status).toBe(200);
+    expect(data.session).toHaveLength(2);
+    expect((await change()).status).toBe(200);
+    expect(data.account).toHaveLength(1);
+    expect(data.session).toHaveLength(1);
+    expect((await page.send("/passkey/list-user-passkeys")).status).toBe(200);
+    expect((await elsewhere.send("/passkey/list-user-passkeys")).status).toBe(401);
+    expect((await open().send("/password/sign-in", { password: PASSWORD })).status).toBe(401);
+  });
+});

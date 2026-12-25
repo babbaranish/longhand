@@ -11,7 +11,8 @@ import { writeState } from "@/server/services/documents";
 import { createProject } from "@/server/services/projects";
 import { replaceInProject, searchProject, undoReplaceInProject } from "@/server/services/search";
 
-const DAY = "2026-12-20";
+// Longhand only counts words for a day close to now.
+const DAY = new Date().toISOString().slice(0, 10);
 const options = { matchCase: false, wholeWord: true };
 
 /** A chapter state with one paragraph per string, built the way the editor stores it. */

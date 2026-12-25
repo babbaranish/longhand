@@ -88,6 +88,6 @@ main(async () => {
   console.log(`Restored into the database ${database} and the folder ${assets}.`);
   console.log("Longhand still uses your current data. docs/RUN-LOCALLY.md explains how to switch over.");
   console.log("\nAfter switching, sign in again and open Settings:");
-  console.log("  - Check your passkeys. The backup brings back passkeys that you removed after it was made.");
+  console.log("  - Check your password and passkeys. The backup brings back the ones you had when it was made.");
   console.log("  - Make new recovery codes. The backup brings back the old ones, including codes you have used since.");
 });

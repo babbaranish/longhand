@@ -3,7 +3,14 @@ import { errorResponse, noStore } from "@/server/http";
 
 async function handle(request: Request): Promise<Response> {
   if (!isAllowedAuthRequest(request)) return errorResponse("not_found", "There is nothing here.");
-  const response = await auth().handler(request);
+  let response: Response;
+  try {
+    response = await auth().handler(request);
+  } catch (error) {
+    // Only the name: the message of a database error holds tokens and password hashes.
+    console.error("auth", (error as Error)?.name ?? "Error");
+    return errorResponse("server", "Something went wrong on the server. Try again.");
+  }
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", noStore["Cache-Control"]);
   const { pathname } = new URL(request.url);

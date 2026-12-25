@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({ $fetch: vi.fn(), passkey: { addPasskey: vi.fn() }, signIn: { passkey: vi.fn() } }));
 vi.mock("better-auth/client", () => ({ createAuthClient: () => fake }));
 
-import { addPasskey, deletePasskey, regenerateRecoveryCodes, signOutOtherDevices } from "@/lib/auth-client";
+import { addPasskey, deletePasskey, onConfirmNeeded, regenerateRecoveryCodes, signOutOtherDevices } from "@/lib/auth-client";
 
 const ok = (data: unknown = {}) => ({ data, error: null });
 const stale = { data: null, error: { status: 403, code: "SESSION_NOT_FRESH" } };
@@ -53,6 +53,21 @@ describe("changes that need a recent sign-in", () => {
     await expect(addPasskey("Phone")).rejects.toMatchObject({ message: expect.stringContaining("Press the button again") });
     fake.passkey.addPasskey.mockResolvedValueOnce(closed);
     await expect(addPasskey("Phone")).rejects.toMatchObject({ message: expect.stringContaining("No passkey was made") });
+  });
+
+  it("ask for the password instead when one is set, and change nothing when that is closed", async () => {
+    const ask = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const stop = onConfirmNeeded(ask);
+    fake.$fetch.mockResolvedValueOnce(stale).mockResolvedValueOnce(ok({ set: true })).mockResolvedValueOnce(ok());
+    await deletePasskey("1");
+    fake.$fetch.mockResolvedValueOnce(stale).mockResolvedValueOnce(ok({ set: true }));
+    await expect(deletePasskey("1")).rejects.toMatchObject({ code: "forbidden" });
+    expect(fake.signIn.passkey).not.toHaveBeenCalled();
+    fake.$fetch.mockResolvedValueOnce(stale).mockResolvedValueOnce(ok({ set: false })).mockResolvedValueOnce(ok());
+    await deletePasskey("1");
+    expect(fake.signIn.passkey).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it("pass on other refusals unchanged", async () => {

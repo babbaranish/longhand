@@ -11,8 +11,8 @@ export default async function RecoverPage() {
     <>
       <h1 className="font-serif text-3xl">Use a recovery code</h1>
       <p className="mt-3 text-ink-soft">
-        Enter one of your saved recovery codes. Each code works once. Next, you will go to settings. Add a new passkey
-        there within ten minutes, or you will need another code.
+        Enter one of your saved recovery codes. Each code works once. Next, you will go to settings. Set a new
+        password or add a passkey there within ten minutes, or you will need another code.
       </p>
       <RecoverForm />
     </>

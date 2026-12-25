@@ -7,12 +7,16 @@ const ALLOWED = [
   "GET /passkey/generate-authenticate-options",
   "GET /passkey/generate-register-options",
   "GET /passkey/list-user-passkeys",
+  "GET /password/status",
   "POST /passkey/remove",
   "POST /passkey/verify-authentication",
   "POST /passkey/verify-registration",
+  "POST /password/set",
+  "POST /password/sign-in",
   "POST /recovery/regenerate",
   "POST /recovery/sign-in",
   "POST /revoke-other-sessions",
+  "POST /setup/password",
   "POST /setup/start",
   "POST /sign-out",
 ];
@@ -21,7 +25,7 @@ const request = (method: string, path: string, origin: string | null = ORIGIN) =
   new Request(`${ORIGIN}/api/auth${path}`, { method, headers: origin ? { origin } : {} });
 
 describe("auth endpoints", () => {
-  it("exposes only passkeys, setup, recovery and sign-out out of everything Better Auth has", () => {
+  it("exposes only passkeys, its own password sign-in, setup, recovery and sign-out out of everything Better Auth has", () => {
     const endpoints = Object.values(auth().api) as { path?: string; options?: { method?: string | string[] } }[];
     const all = endpoints.flatMap(({ path, options }) =>
       path ? [options?.method ?? "GET"].flat().map((method) => `${method} ${path}`) : [],
@@ -94,13 +98,31 @@ describe("auth endpoints", () => {
     spy.mockRestore();
   });
 
-  it("keeps passwords, social sign-in, telemetry and the session cookie cache off", () => {
+  it("keeps Better Auth's email and password pages, social sign-in, telemetry and the session cookie cache off", () => {
     const { options } = auth();
     expect(options.emailAndPassword?.enabled).toBe(false);
     expect(Object.keys(options.socialProviders ?? {})).toEqual([]);
     expect(options.telemetry?.enabled).toBe(false);
     expect(options.session?.cookieCache?.enabled).toBe(false);
     expect(options.trustedOrigins).toEqual([ORIGIN]);
+  });
+
+  it("answers a failed write without printing what it tried to save", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { adapter } = await auth().$context;
+    vi.spyOn(adapter, "count").mockRejectedValue(new Error("Failed query: insert into account\nparams: secret-hash"));
+    const response = await POST(
+      new Request(`${ORIGIN}/api/auth/setup/password`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ name: "A", code: "x", password: "long enough password" }),
+      }),
+    );
+    expect(response.status).toBe(500);
+    const printed = spy.mock.calls.flat().map((part) => (part instanceof Error ? part.message + part.stack : String(part)));
+    expect(printed.join()).not.toContain("secret-hash");
+    expect(await response.text()).not.toContain("secret-hash");
+    vi.restoreAllMocks();
   });
 
   it("logs database errors without their parameters", () => {

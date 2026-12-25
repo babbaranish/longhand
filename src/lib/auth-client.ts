@@ -23,7 +23,7 @@ const MESSAGES: Record<string, string> = {
 const SIGN_IN_CLOSED = "The passkey prompt was closed or timed out. Try again when you are ready.";
 const NOT_MADE = "No passkey was made. The prompt was closed or timed out. Try again.";
 
-/** The server did not take the setup code or recovery code that was typed. */
+/** The server did not take the setup code, recovery code or password that was typed. */
 export class CodeError extends ApiError {}
 
 /** Turns Better Auth's result into data, or an error whose message can be shown as it is. */
@@ -36,7 +36,7 @@ async function run<T>(request: Promise<Result<T>>, closed = NOT_MADE): Promise<T
   if (status === 429) throw new ApiError("rate_limited", "Too many tries. Wait five minutes, then try again.");
   if (code === "LONGHAND" && message && status === 401) throw new CodeError("invalid", message);
   if (code === "LONGHAND" && message) throw new ApiError(status === 409 ? "conflict" : "invalid", message);
-  if (code === "SESSION_NOT_FRESH") throw new ApiError("forbidden", "Confirm it's you with your passkey, then try again.");
+  if (code === "SESSION_NOT_FRESH") throw new ApiError("forbidden", "Confirm it's you, then try again.");
   if (MESSAGES[code]) throw new ApiError("invalid", MESSAGES[code]);
   if (code === "AUTH_CANCELLED" || code.startsWith("ERROR_")) throw new ApiError("invalid", closed);
   if (status === 401) throw new ApiError("unauthorized", "You are signed out. Sign in and try again.");
@@ -51,13 +51,47 @@ export async function setUp(name: string, code: string): Promise<void> {
   await run(client.passkey.addPasskey({ name, context: token, createSession: true }));
 }
 
+/** Creates the account, its password and a session. */
+export async function setUpWithPassword(name: string, code: string, password: string): Promise<void> {
+  await post("/setup/password", { name, code, password });
+}
+
+export async function signInWithPassword(password: string): Promise<void> {
+  await post("/password/sign-in", { password });
+}
+
+export async function hasPassword(): Promise<boolean> {
+  return (await run(client.$fetch<{ set: boolean }>("/password/status"))).set;
+}
+
+/** Sets or replaces the password, and signs out every other device. */
+export async function setPassword(password: string): Promise<void> {
+  await confirmed(() => post("/password/set", { password }));
+}
+
 export async function signIn(): Promise<void> {
   await run(client.signIn.passkey(), SIGN_IN_CLOSED);
 }
 
+let askWriter: (() => Promise<boolean>) | null = null;
+
+/** For writers with a password: `ask` shows a dialog that signs in again, and answers false when it is closed. */
+export function onConfirmNeeded(ask: () => Promise<boolean>): () => void {
+  askWriter = ask;
+  return () => {
+    askWriter = null;
+  };
+}
+
+const notConfirmed = () =>
+  new ApiError(
+    "forbidden",
+    "Nothing was changed, because you did not confirm it's you. Try again with your password or a passkey you already have. If you have neither, sign out and use a recovery code.",
+  );
+
 /**
  * Some changes need a sign-in from the last ten minutes. When the server says the session is older, this asks for
- * the passkey once and tries again. A session that is not confirmed stays as it was.
+ * the password or passkey once and tries again. A session that is not confirmed stays as it was.
  */
 async function confirmed<T>(attempt: () => Promise<T>): Promise<T> {
   try {
@@ -65,14 +99,15 @@ async function confirmed<T>(attempt: () => Promise<T>): Promise<T> {
   } catch (e) {
     if (!(e instanceof ApiError && e.code === "forbidden")) throw e;
   }
+  if (askWriter && (await hasPassword())) {
+    if (!(await askWriter())) throw notConfirmed();
+    return attempt();
+  }
   try {
     await signIn();
   } catch (e) {
     if (!(e instanceof ApiError && e.code === "invalid")) throw e;
-    throw new ApiError(
-      "forbidden",
-      "Nothing was changed, because you did not confirm it's you. Try again and use a passkey you already have. If you have none, sign out and use a recovery code.",
-    );
+    throw notConfirmed();
   }
   return attempt();
 }
@@ -110,7 +145,7 @@ export async function listPasskeys(): Promise<PasskeyInfo[]> {
   }));
 }
 
-/** Also signs out every other device. The server refuses to delete the last passkey. */
+/** Also signs out every other device. The server refuses to delete the only way to sign in. */
 export async function deletePasskey(id: string): Promise<void> {
   await confirmed(() => post("/passkey/remove", { id }));
 }
